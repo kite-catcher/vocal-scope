@@ -1,0 +1,91 @@
+import {it,expect,vi} from 'vitest';
+import { VocalAudioEngine } from '../audioEngine';
+import {watchCapture, keepAwake} from '../captureStatus';
+
+it('只展示已报告的输入信息，静音可恢复，停止后旧事件不再影响新会话',()=>{
+  const track = Object.assign(new EventTarget(), {readyState:'live', muted:false,
+    getSettings:()=>({sampleRate:16000, deviceId:'private',noiseSuppression:false, latency:.01})});
+  const ctx = Object.assign(new EventTarget(),{state:'running',sampleRate:48000});
+  const collect = vi.fn();
+  const stop = watchCapture(track,ctx,collect);
+  expect(collect.mock.lastCall?.[0]).toMatchObject({state:'live',rate:16000,contextRate:48000,noise:false,latencyMs:10});
+  expect(collect.mock.lastCall?.[0].gain).toBeUndefined();
+  expect(JSON.stringify(collect.mock.lastCall)).not.toContain('private');
+  track.muted=true; track.dispatchEvent(new Event('mute'));
+  expect(collect.mock.lastCall?.[0].state).toBe('muted');
+  track.muted=false; track.dispatchEvent(new Event('unmute'));
+  expect(collect.mock.lastCall?.[0].state).toBe('live');
+  ctx.state='interrupted'; ctx.dispatchEvent(new Event('statechange'));
+  expect(collect.mock.lastCall?.[0].state).toBe('interrupted');
+  track.readyState='ended'; track.dispatchEvent(new Event('ended'));
+  expect(collect.mock.lastCall?.[0].state).toBe('ended');
+  stop();
+  track.dispatchEvent(new Event('mute'));
+  expect(collect).toHaveBeenCalledTimes(5);
+});
+
+const token = () => Object.assign(new EventTarget(),{released:false, release:vi.fn(async()=>{})});
+
+it('前台申请、后台释放，回到前台重新申请，系统撤销后如实提示', async()=>{
+  const page = Object.assign(new EventTarget(),{visibilityState:'visible'});
+  const first=token(),second=token();
+  const request=vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+  const status = vi.fn();
+  const stop=keepAwake(page,request,status);
+  await Promise.resolve();
+  expect(status).toHaveBeenLastCalledWith('active');
+  page.visibilityState='hidden'; page.dispatchEvent(new Event('visibilitychange'));
+  expect(first.release).toHaveBeenCalledTimes(1);
+  page.visibilityState='visible'; page.dispatchEvent(new Event('visibilitychange'));
+  await Promise.resolve();
+  expect(request).toHaveBeenCalledTimes(2);
+  first.dispatchEvent(new Event('release'));
+  expect(status).toHaveBeenLastCalledWith('active');
+  second.dispatchEvent(new Event('release'));
+  expect(status).toHaveBeenLastCalledWith('released');
+  stop();
+});
+it('请求完成前停止采音时，迟到的锁必须释放；不支持和拒绝可区分', async()=>{
+  const page=Object.assign(new EventTarget(),{visibilityState:'visible'});
+  const lock=token(), status=vi.fn();
+  keepAwake(page,()=>Promise.resolve(lock),status)();
+  await Promise.resolve();
+  expect(lock.release).toHaveBeenCalledTimes(1);
+  expect(status).not.toHaveBeenCalledWith('active');
+  keepAwake(page,undefined,status)();
+  expect(status).toHaveBeenLastCalledWith('unsupported');
+  const stop=keepAwake(page,()=>Promise.reject(Error('denied')),status);
+  await Promise.resolve();
+  expect(status).toHaveBeenLastCalledWith('denied');
+  stop();
+});
+
+it('启动期间轨道断开时，引擎自行清理并保留换设备前的原声', async()=>{
+  const engine = new VocalAudioEngine();
+  const stop=vi.fn(), close=vi.fn(async()=>{}), disconnect=vi.fn();
+  const track={readyState:'ended',stop};
+  class Context {
+    sampleRate=48000;
+    state='running';
+    audioWorklet={addModule:vi.fn(async()=>{})};
+    close=close;
+    createMediaStreamSource(){return {connect:vi.fn(),disconnect};}
+  }
+  vi.stubGlobal('navigator',{mediaDevices:{getUserMedia:async()=>({
+    getTracks:()=>[track],getAudioTracks:()=>[track]
+  })}});
+  vi.stubGlobal('window',{AudioContext:Context,location:{href:'http://localhost/'}});
+  vi.stubGlobal('AudioWorkletNode',class {port={};disconnect=vi.fn();});
+  try {
+    engine.startRecording();
+    engine.appendRecording(new Float32Array(4800),48000);
+    await expect(engine.startMic()).rejects.toThrow('已断开');
+    expect(engine.isActive()).toBe(false);
+    expect(close).toHaveBeenCalledOnce();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(engine.stopRecording()?.durationSec).toBeCloseTo(.1);
+    engine.stopMic();
+    expect(close).toHaveBeenCalledOnce();
+  } finally { vi.unstubAllGlobals(); }
+});

@@ -2,9 +2,11 @@ import type { CalibrationProfile, PitchEngineName, PitchFrame } from './types';
 import type { WorkerRequest, WorkerResponse } from './workers/pitchWorker';
 import { StreamingResampler } from './dsp/resampler';
 import { fileGate } from './session';
+import { watchCapture, type CaptureStatus } from './captureStatus';
 import { encodeWavMono16 } from './wavEncoder';
 
 export interface AudioEngineCallbacks {
+  onCapture?: (status: CaptureStatus | null) => void;
   onReady?: (engine: PitchEngineName, warning?: string) => void;
   onFrames?: (frames: PitchFrame[], engine: PitchEngineName, inferenceMs: number) => void;
   onOfflineWarning?: (message: string) => void;
@@ -24,6 +26,7 @@ export interface OfflineAnalysisResult {
 export class VocalAudioEngine {
   private worker: Worker | null = null;
   private audioCtx: AudioContext | null = null;
+  private unwatch?: () => void;
   private micStream: MediaStream | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private workletNode: AudioWorkletNode | null = null;
@@ -275,11 +278,20 @@ export class VocalAudioEngine {
       this.scriptNode = scriptNode;
     }
 
+    const mic = stream.getAudioTracks()[0];
+    if (!mic || mic.readyState === 'ended') {
+      this.stopMic(this.isRecording);
+      throw Error('麦克风已断开，请重新选择输入设备。');
+    }
+    this.unwatch = watchCapture(mic,ctx,value=>this.callbacks.onCapture?.(value));
     this.isListening = true;
   }
 
   public stopMic(keepRecording = false): void {
     this.isListening = false;
+    this.unwatch?.();
+    this.unwatch = undefined;
+    this.callbacks.onCapture?.(null);
     this.converter = null;
     if (!keepRecording) {
       this.isRecording = false;

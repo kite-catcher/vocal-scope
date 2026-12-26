@@ -4,9 +4,8 @@
 import {resampleOffline} from '../src/audio/dsp/resampler';
 import fs from 'node:fs';
 import path from 'node:path';
-import {pathToFileURL} from 'node:url';
-import {getPresetByVoiceType} from '../src/audio/dsp/registerClassifier';
-import type { WorkerRequest, WorkerResponse } from '../src/audio/workers/pitchWorker';
+import { analyzeOffline } from './evaluation/runner';
+import { readWav } from './evaluation/audio';
 
 const [folder, report, rate, scenario] = process.argv.slice(2);
 const suite = rate === 'suite';
@@ -37,38 +36,9 @@ function room(samples: Float32Array, rate: number) {
   });
 }
 if (!folder || !report || fs.existsSync(report)) throw Error('请指定输入目录和新的报告文件。');
-let resolve: (msg:WorkerResponse)=>void;
-let reject: (err:Error)=>void;
-const scope = {
-  onmessage: (_event: {data:WorkerRequest}) => {throw Error('missing worker');},
-  postMessage(msg:WorkerResponse) {
-    if (msg.type === 'error') reject(new Error(msg.message));
-    if (msg.type === 'ready' || msg.type === 'offline_result') resolve(msg);
-  }
-};
-const send = (data:WorkerRequest) => new Promise<WorkerResponse>((ok, fail) => {
-  resolve=ok; reject=fail; scope.onmessage({data});
-});
-Object.assign(globalThis,{self:scope,fetch:async (url:string)=>new Response(fs.readFileSync(new URL(url)))});
-await import('../src/audio/workers/pitchWorker');
-const ready = await send({type:'init',profile:getPresetByVoiceType('male'),baseUrl:pathToFileURL(path.resolve('public')+path.sep).href,a4Hz:440,confidenceThreshold:.5});
-if (ready.type!=='ready'||ready.engine!=='swiftf0') throw Error('SwiftF0 required');
-function readWav(b: Buffer) {
-  const size = b.length>=44 ? b.readUInt32LE(40) : 0;
-  if (!size || size%2 || size>b.length-44 || b.toString('ascii',0,4)!=='RIFF' ||
-      b.toString('ascii',8,16)!=='WAVEfmt ' || b.readUInt32LE(16)!==16 || b.readUInt16LE(20)!==1 ||
-      b.readUInt16LE(22)!==1 || b.readUInt16LE(34)!==16 || b.toString('ascii',36,40)!=='data')
-    throw Error('需要 44 字节文件头的单声道 PCM16 WAV');
-  const sampleRate = b.readUInt32LE(24);
-  if (sampleRate<8000 || sampleRate>192000) throw Error('Unsupported sample rate');
-  return {sampleRate, samples:Float32Array.from({length:size/2},(_,i)=>b.readInt16LE(44+2*i)/32768)};
-}
-
 async function analyze(samples: Float32Array, sampleRate: number, sex='m', gateDb=-60) {
-  const profile = getPresetByVoiceType(sex==='m'?'male':'female');
-  const res = await send({type:'analyze_offline',requestId:'bench', samples,sampleRate,profile,gateDb});
-  if (res.type!=='offline_result' || res.engine!=='swiftf0') throw Error('missing SwiftF0 analysis');
-  return res.frames.filter(f=>f.voiced);
+  const frames = await analyzeOffline(samples, sampleRate, sex==='m'?'male':'female', gateDb);
+  return frames.filter(f=>f.voiced);
 }
 
 async function evaluate(folder:string, rate?:string, scenario?:string) {
