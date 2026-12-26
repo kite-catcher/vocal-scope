@@ -9,7 +9,8 @@ export default defineConfig({
     VitePWA({
       registerType: 'prompt',
       injectRegister: false,
-      includeAssets: ['icons/*.png', 'icons/*.svg', 'worklets/*.js', 'models/*.onnx', 'ort/*'],
+      // 图标、模型、Worklet 和 ORT 由 globPatterns 统一收集。
+      includeManifestIcons: false,
       manifest: {
         name: '声域视界 VocalScope',
         short_name: '声域视界',

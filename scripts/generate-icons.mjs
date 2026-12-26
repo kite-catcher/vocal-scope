@@ -163,4 +163,9 @@ fs.writeFileSync(path.join(iconsDir, 'icon-192.svg'), makeSvg(192));
 fs.writeFileSync(path.join(iconsDir, 'icon-512.svg'), makeSvg(512));
 fs.writeFileSync(path.join(iconsDir, 'icon-192.png'), makePng(192));
 fs.writeFileSync(path.join(iconsDir, 'icon-512.png'), makePng(512));
+// ICO 目录直接封装同一枚 PNG，供请求 /favicon.ico 的浏览器使用。
+const favicon = makePng(32);
+const header = Buffer.from([0,0,1,0,1,0,32,32,0,0,1,0,32,0,0,0,0,0,22,0,0,0]);
+header.writeUInt32LE(favicon.length,14);
+fs.writeFileSync(path.join(iconsDir, '..', 'favicon.ico'), Buffer.concat([header,favicon]));
 console.log('[generate-icons] 已生成 icon-192/512 SVG 与 PNG 图标');

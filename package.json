@@ -1,7 +1,7 @@
 {
   "name": "vocal-scope",
   "private": true,
-  "version": "1.5.0",
+  "version": "1.5.1",
   "type": "module",
   "description": "声域视界 VocalScope — 跨平台高精度人声音高、真假声/混声/气声与音域检测软件",
   "scripts": {
@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@capacitor/android": "7.6.11",
-    "@capacitor/core": "^7.4.3",
+    "@capacitor/core": "7.6.11",
     "idb": "^8.0.3",
     "lucide-react": "^0.542.0",
     "onnxruntime-web": "^1.22.0",
@@ -24,7 +24,7 @@
     "react-dom": "^19.1.1"
   },
   "devDependencies": {
-    "@capacitor/cli": "^7.4.3",
+    "@capacitor/cli": "7.6.11",
     "@types/node": "^22.18.0",
     "@types/react": "^19.1.12",
     "@types/react-dom": "^19.1.9",
