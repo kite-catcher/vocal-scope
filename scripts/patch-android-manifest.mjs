@@ -1,0 +1,71 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..');
+const manifestPath = path.join(rootDir, 'android', 'app', 'src', 'main', 'AndroidManifest.xml');
+
+if (!fs.existsSync(manifestPath)) {
+  console.error('[patch-android] 未找到 AndroidManifest.xml，请先运行 npx cap add android');
+  process.exit(1);
+}
+
+let manifest = fs.readFileSync(manifestPath, 'utf8');
+const perms = [
+  'android.permission.RECORD_AUDIO',
+  'android.permission.MODIFY_AUDIO_SETTINGS',
+];
+
+for (const perm of perms) {
+  if (!manifest.includes(perm)) {
+    manifest = manifest.replace(
+      '<application',
+      `<uses-permission android:name="${perm}" />\n\n    <application`
+    );
+    console.log(`[patch-android] 已注入权限: ${perm}`);
+  }
+}
+fs.writeFileSync(manifestPath, manifest, 'utf8');
+
+// 只更新 Capacitor 生成的默认版本或本项目之前写入的版本，保留更高的本地版本号。
+const gradlePath = path.join(rootDir, 'android', 'app', 'build.gradle');
+const { version } = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+const [major, minor, patch] = version.split('.').map(Number);
+const code = major * 10000 + minor * 100 + patch;
+const gradle = fs.readFileSync(gradlePath, 'utf8');
+const existing = gradle.match(/versionCode\s+(\d+)/);
+if (existing && Number(existing[1]) < code && /versionName\s+"[\d.]+"/.test(gradle)) {
+  fs.writeFileSync(gradlePath, gradle.replace(existing[0], 'versionCode ' + code)
+    .replace(/versionName\s+"[\d.]+"/, 'versionName "' + version + '"'), 'utf8');
+}
+
+// Android 15 的系统栏透明，使用与 WebView 一致的深色底和浅色图标。
+const stylesPath = path.join(rootDir, 'android', 'app', 'src', 'main', 'res', 'values', 'styles.xml');
+const styles = fs.readFileSync(stylesPath, 'utf8');
+const marker = '<item name="android:background">@null</item>';
+if (styles.includes(marker) && !styles.includes('android:windowLightStatusBar')) {
+  fs.writeFileSync(stylesPath, styles.replace(marker, marker + `
+        <item name="android:windowBackground">#0D1420</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>`), 'utf8');
+}
+
+// 保留 Capacitor 的 BridgeWebChromeClient，由它处理录音权限和音频文件选择。
+
+// 新建 Android 平台和本地增量构建使用同一份原生 WAV 导出插件。
+const javaDir = path.join(rootDir, 'android/app/src/main/java/com/vocalscope/app');
+const activityPath = path.join(javaDir, 'MainActivity.java');
+const activity = fs.readFileSync(activityPath, 'utf8');
+if (!activity.includes('registerPlugin(WavWriterPlugin.class)')) {
+  const updated = activity.replace(/extends BridgeActivity\s*\{\s*\}/, `extends BridgeActivity {
+    @Override
+    public void onCreate(android.os.Bundle state) {
+        registerPlugin(WavWriterPlugin.class);
+        super.onCreate(state);
+    }
+}`);
+  if (updated === activity) throw new Error('请在自定义 MainActivity 中注册 WavWriterPlugin');
+  fs.writeFileSync(activityPath, updated);
+}
+fs.copyFileSync(path.join(__dirname, 'WavWriterPlugin.java'), path.join(javaDir, 'WavWriterPlugin.java'));

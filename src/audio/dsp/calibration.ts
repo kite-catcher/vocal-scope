@@ -1,0 +1,75 @@
+import type { PitchFrame } from '../types';
+import type { CalibrationSampleInput } from './registerClassifier';
+
+// 只从音频分析帧取样，避开起音、长间隙与屏幕保持的音名。
+export function calibrationRun(frames: readonly PitchFrame[], start: number, target?: number) {
+  let run: PitchFrame[] = [];
+  let best: PitchFrame[] = [];
+  let first = frames.length;
+  while (first > 0 && frames[first-1].timeSec >= start) first--;
+  for (let i=first; i<frames.length; i++) {
+    const f = frames[i];
+    const prev = run.at(-1);
+    if (prev && (f.timeSec <= prev.timeSec || f.timeSec-prev.timeSec > .025 ||
+        Math.abs(f.midiFloat-prev.midiFloat) > (target === undefined ? 1.6 : .65))) run=[];
+    if (!f.voiced || f.confidence < .65 || f.acoustics.clipped || f.loudnessDb < -60 ||
+        (target !== undefined && Math.abs(f.midiFloat-target) > .85)) {
+      run=[];
+      continue;
+    }
+    run.push(f);
+    if (run.length > best.length) best=run;
+  }
+  return best;
+}
+
+function median(values:number[]) {
+  return values.sort((a,b)=>a-b)[Math.floor(values.length/2)];
+}
+
+// 首次上行。复核可下行，按音高从低到高对齐后比较两侧的持续变化。
+export function slideTransition(samples: readonly CalibrationSampleInput[], review = false): number | null {
+  if (samples.length < 24) return null;
+  if (samples.some(s => !Number.isFinite(s.midiFloat) || s.acoustics.clipped)) return null;
+  const delta = samples.at(-1)!.midiFloat - samples[0].midiFloat;
+  const span = review ? Math.abs(delta) : delta;
+  if (span < 4) return null;
+  let travel = 0;
+  for (let i=1;i<samples.length;i++) {
+    const a=samples[i-1], b=samples[i];
+    const step=Math.abs(a.midiFloat-b.midiFloat);
+    if (step>1.6 || (a.timeSec!==undefined && b.timeSec!==undefined &&
+      (b.timeSec<=a.timeSec || b.timeSec-a.timeSec>.04))) return null;
+    travel+=step;
+  }
+  if (travel > span*2.5) return null;
+  if (delta < 0) samples = [...samples].reverse();
+  const w = Math.max(6,Math.min(22,Math.floor(samples.length*.16)));
+  function features(slice:readonly CalibrationSampleInput[]) {
+    const ac=slice.map(f=>f.acoustics);
+    return [median(ac.map(a=>a.harmonicEnergyRatioDb)),
+      -median(ac.map(a=>a.h1h2RobustDb)),median(ac.map(a=>a.upperHarmonicRatioDb))];
+  }
+  // 用更远的两侧检查持续性，抑制短暂的元音变化和贯穿全程的缓慢漂移。
+  const low=features(samples.slice(0,w));
+  const high=features(samples.slice(-w));
+  let strongest=0;
+  let center:number|null=null;
+  for(let i=w;i<=samples.length-w;i++){
+    const before=features(samples.slice(i-w,i)), after=features(samples.slice(i,i+w));
+    const differences=before.map((n,j)=>n-after[j]);
+    const evidence=median(differences);
+    if (evidence<4 || samples[i+w-1].midiFloat-samples[i-w].midiFloat<.65) continue;
+    const sustained = differences.filter((d,j) => {
+      const total = low[j] - high[j];
+      return d>=4 && total>=4 && d>=.35*total && d<=1.8*total;
+    });
+    if (sustained.length < 2) continue;
+    const score=evidence/(1+Math.abs(i-samples.length/2)*.001);
+    if(score>strongest) {
+      strongest=score;
+      center=(samples[i-1].midiFloat+samples[i].midiFloat)/2;
+    }
+  }
+  return center;
+}
