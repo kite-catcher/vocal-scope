@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { androidCode } from './android-version.mjs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,13 +33,16 @@ fs.writeFileSync(manifestPath, manifest, 'utf8');
 // 只更新 Capacitor 生成的默认版本或本项目之前写入的版本，保留更高的本地版本号。
 const gradlePath = path.join(rootDir, 'android', 'app', 'build.gradle');
 const { version } = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-const [major, minor, patch] = version.split('.').map(Number);
-const code = major * 10000 + minor * 100 + patch;
+const code = androidCode(version);
 const gradle = fs.readFileSync(gradlePath, 'utf8');
 const existing = gradle.match(/versionCode\s+(\d+)/);
-if (existing && Number(existing[1]) < code && /versionName\s+"[\d.]+"/.test(gradle)) {
+const versionLine = /versionName\s+"[\d.]+(?:-alpha\.\d+)?"/;
+if (!existing || Number(existing[1]) > code || !versionLine.test(gradle)) {
+  throw Error('本机 Gradle 版本较高或格式未知，已保留原文件，请先核对包版本。');
+}
+if (Number(existing[1]) < code || !gradle.includes('versionName "' + version + '"')) {
   fs.writeFileSync(gradlePath, gradle.replace(existing[0], 'versionCode ' + code)
-    .replace(/versionName\s+"[\d.]+"/, 'versionName "' + version + '"'), 'utf8');
+    .replace(versionLine, 'versionName "' + version + '"'), 'utf8');
 }
 
 // Android 15 的系统栏透明，使用与 WebView 一致的浅色底和深色图标。

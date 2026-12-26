@@ -17,5 +17,5 @@
     "noFallthroughCasesInSwitch": true,
     "types": ["node", "vitest/globals", "vite-plugin-pwa/client"]
   },
-  "include": ["src", "scripts/benchmark-register.ts"]
+  "include": ["src", "scripts/benchmark-register.ts", "scripts/evaluation/**/*.ts"]
 }

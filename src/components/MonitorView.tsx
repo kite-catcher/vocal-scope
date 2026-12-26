@@ -1,13 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Trash2, RotateCcw, SlidersHorizontal, AudioLines, ChevronDown } from 'lucide-react';
 import type { CalibrationProfile, PitchFrame, UserSettings, VibratoMetrics } from '../audio/types';
 import { REGISTER_META } from '../audio/types';
 import { registerLabel } from '../audio/dsp/registerClassifier';
 import { KEY_ROOT_NAMES, midiToNoteInfo } from '../audio/musicTheory';
 import { PitchRollCanvas } from './PitchRollCanvas';
+import { CapturePanel, ScreenSwitch, type CaptureProps } from './CapturePanel';
 import { VocalDashboard } from './VocalDashboard';
 
 interface MonitorViewProps {
+  capture?: CaptureProps;
   framesRef: React.MutableRefObject<PitchFrame[]>;
   latestFrame: PitchFrame | null;
   isHeldNote?: boolean;
@@ -33,6 +35,7 @@ interface MonitorViewProps {
 }
 
 export const MonitorView: React.FC<MonitorViewProps> = ({
+  capture,
   framesRef,
   latestFrame,
   isHeldNote = false,
@@ -54,6 +57,11 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
 }) => {
 
   const [proOpen, setProOpen] = useState(false);
+  const rate = capture?.input?.rate;
+  const lowRate = rate !== undefined && rate > 0 && rate <= 16000;
+  useEffect(() => {
+    if (lowRate && settings.professional) setProOpen(true);
+  }, [lowRate, settings.professional]);
 
   const voiced = Boolean(latestFrame?.voiced && latestFrame.midiFloat > 0);
   const noteInfo = voiced && latestFrame
@@ -186,7 +194,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
             <div className="pro-row">
               <div className="pro-label">
                 <span>原始人声模式</span>
-                <small>{settings.rawMicMode ? '关闭系统降噪，高准确度' : '降噪兼容模式（可能影响声区）'}</small>
+                <small>{settings.rawMicMode ? '请求关闭降噪与自动增益' : '降噪兼容模式（可能影响声区）'}</small>
               </div>
               <button
                 type="button"
@@ -294,7 +302,9 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
                 </span>
               </button>
             </div>
+            {capture && <ScreenSwitch {...capture} />}
           </div>
+          {capture && <CapturePanel key={lowRate ? 'low' : 'normal'} input={capture.input} lowRate={lowRate} />}
         </div>
       </section>
       )}

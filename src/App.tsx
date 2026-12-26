@@ -32,6 +32,7 @@ import {
 } from './storage/recordingStore';
 import { MonitorView } from './components/MonitorView';
 import { CalibrationView } from './components/CalibrationView';
+import { keepAwake, type CaptureStatus, type ScreenState } from './audio/captureStatus';
 import { ArchiveView } from './components/ArchiveView';
 import { captureGate, shortcutFor } from './audio/session';
 import { PracticeControls, type PracticeSnapshot } from './components/PracticeControls';
@@ -54,6 +55,15 @@ export const App: React.FC = () => {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   const [isListening, setIsListening] = useState(false);
+  const [inputStatus, setInputStatus] = useState<CaptureStatus | null>(null);
+  const [inputLost, setInputLost] = useState(false);
+  const [awake, setAwake] = useState(false);
+  const [screen, setScreen] = useState<ScreenState>('pending');
+  useEffect(() => {
+    if (isListening && awake) {
+      return keepAwake(document, navigator.wakeLock ? () => navigator.wakeLock.request('screen') : undefined, setScreen);
+    }
+  }, [isListening, awake]);
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [latestFrame, setLatestFrame] = useState<PitchFrame | null>(null);
@@ -183,6 +193,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     vocalAudioEngine.setCallbacks({
       onOfflineWarning: setEngineWarning,
+      onCapture: setInputStatus,
       onReady: (engine, warning) => {
         setEngineState(engine);
         if (warning) setEngineWarning(warning);
@@ -323,6 +334,7 @@ export const App: React.FC = () => {
       setErrorBanner(null);
       await vocalAudioEngine.startMic(config.rawMicMode, config.micDeviceId);
       resetMonitor();
+      setInputLost(false);
       setIsListening(true);
       void refreshMicDevices();
       return true;
@@ -405,6 +417,15 @@ export const App: React.FC = () => {
       setSavedToast((cur) => (cur?.id === rec.id ? null : cur));
     }, 6500);
   };
+
+  useEffect(() => {
+    if (!isListening || inputStatus?.state !== 'ended') return;
+    // 丢失音轨时先取出已采集的 WAV，再释放音频上下文。
+    if (capture.current) void finishRecording();
+    vocalAudioEngine.stopMic();
+    setIsListening(false);
+    setInputLost(true);
+  }, [isListening, inputStatus]);
 
   // 常用练唱快捷键：Space 开始/停止检测、R 录制/保存、C 清空曲线
   useEffect(() => {
@@ -532,6 +553,13 @@ export const App: React.FC = () => {
         </div>
       </header>
 
+      {(inputLost || inputStatus?.state === 'muted' || inputStatus?.state === 'interrupted') && (
+        <div role="alert" className="mx-auto flex w-full max-w-[1500px] items-center justify-between gap-3 px-4 pt-3 text-sm text-[#854100]">
+          <span>{inputLost ? '麦克风已断开，检测已停止。请检查输入设备后重新开始。'
+            : '麦克风输入暂停，录音可能出现缺口。请检查通话或其他应用的占用情况。'}</span>
+          {inputLost && <button type="button" onClick={() => setInputLost(false)} className="min-h-11 shrink-0 px-2 text-brand">知道了</button>}
+        </div>
+      )}
       {/* PWA 新版本更新提示横幅 */}
       {exporting && <div role="status" className="mx-auto w-full max-w-[1600px] px-4 pt-3 text-sm text-brand">{fileTask}，请保持应用打开…</div>}
       {storage?.lowSpace && tab !== 'archive' && (
@@ -642,6 +670,7 @@ export const App: React.FC = () => {
 
         {tab === 'monitor' && (
           <MonitorView
+            capture={{input:inputStatus, awake, screen, onToggle:() => setAwake(v=>!v)}}
             framesRef={framesRef}
             latestFrame={latestFrame}
             isHeldNote={isHeldNote}
