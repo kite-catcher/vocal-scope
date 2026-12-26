@@ -5,6 +5,7 @@ import android.content.ContentResolver;
 import android.content.Intent;
 import android.net.Uri;
 import android.util.Base64;
+import android.webkit.MimeTypeMap;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -31,6 +32,11 @@ public class WavWriterPlugin extends Plugin {
         if (!"audio/wav".equals(mime) && !"text/csv".equals(mime)) {
             call.reject("不支持的文件类型");
             return;
+        }
+        // 使用本机对 .wav 的映射，让系统给重名文件加序号时保留扩展名。
+        if ("audio/wav".equals(mime)) {
+            String nativeMime = MimeTypeMap.getSingleton().getMimeTypeFromExtension("wav");
+            if (nativeMime != null && nativeMime.startsWith("audio/")) mime = nativeMime;
         }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
