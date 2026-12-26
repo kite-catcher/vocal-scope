@@ -24,9 +24,11 @@ function summary(report) {
     rows[key+' 高置信帧错误占比']=ratio(m.wrongStrong,m.strong);
   }
   if (recording) {
-    const {all,belowBb3:low} = recording;
+    const {all,belowBb3:low,above} = recording;
     rows['个人样本待确认']=ratio(all.uncertain,all.voiced);
     rows['个人样本假声候选']=ratio(all.falsetto,all.voiced);
+    rows['低于 Bb3 的待确认']=ratio(low.uncertain,low.voiced);
+    rows['Bb3 及以上的待确认']=ratio(above.uncertain,above.voiced);
     rows['低于 Bb3 的假声候选']=ratio(low.falsetto,low.voiced);
   }
   rows['评测总耗时（毫秒）']=report.elapsedMs;
@@ -51,7 +53,10 @@ if (next.recording || base.recording) {
       ['seconds','sampleRate','gateDb'].some(k=>next.recording[k]!==base.recording[k])) {
     failures.push('请在两个版本中使用同一份实录与门限');
   } else {
-    const {all}=next.recording;
+    const {all,belowBb3:low}=next.recording;
+    if (!(low.voiced>0 && low.falsetto/low.voiced<=.50)) {
+      failures.push('参考实录低于 Bb3 的假声候选超过 50% 或该区无有声帧');
+    }
     if (!(all.uncertain/all.voiced<=.30)) failures.push('参考实录待确认超过 30% 或无有声帧');
   }
 } else console.warn('未提供个人样本，未检验实录目标。');
