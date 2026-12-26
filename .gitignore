@@ -4,3 +4,9 @@ certs/
 android/
 .DS_Store
 *.log
+releases/
+*.jks
+*.keystore
+*.wav
+.env
+.env.*
