@@ -183,7 +183,7 @@ export async function deleteRecording(id: string): Promise<void> {
   await db.delete('recordings', id);
 }
 
-export function exportRecordingCsv(rec: PracticeRecording): void {
+export async function exportRecordingCsv(rec: PracticeRecording): Promise<void> {
   const header = [
     'time_sec',
     'frequency_hz',
@@ -229,11 +229,11 @@ export function exportRecordingCsv(rec: PracticeRecording): void {
   // 加 UTF-8 BOM 方便 Excel 直接打开不乱码
   const csv = '\uFEFF' + [header, ...rows].join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  triggerDownload(blob, `${sanitizeFilename(rec.title)}.csv`);
+  return exportBlob(blob, `${sanitizeFilename(rec.title)}.csv`, 'text/csv');
 }
 
 interface WavWriter {
-  choose(options: { filename: string }): Promise<{ canceled: boolean }>;
+  choose(options: { filename: string; mimeType: 'audio/wav' | 'text/csv' }): Promise<{ canceled: boolean }>;
   append(options: { data: string }): Promise<void>;
   close(): Promise<void>;
 }
@@ -242,13 +242,28 @@ const writer = registerPlugin<WavWriter>('WavWriter');
 // Android WebView 不接管 blob: 下载。由系统文件选择器授权单个目标，分块写入。
 export async function exportRecordingWav(rec: PracticeRecording): Promise<void> {
   if (!rec.audioBlob) return;
-  const filename = `${sanitizeFilename(rec.title)}.wav`;
-  if (Capacitor.getPlatform() !== 'android') return triggerDownload(rec.audioBlob, filename);
-  if ((await writer.choose({ filename })).canceled) return;
+  return exportBlob(rec.audioBlob, `${sanitizeFilename(rec.title)}.wav`, 'audio/wav');
+}
+
+let choosingOrWriting = false;
+
+async function exportBlob(blob: Blob, filename: string, mimeType: 'audio/wav' | 'text/csv') {
+  if (Capacitor.getPlatform() !== 'android') return triggerDownload(blob, filename);
+  if (choosingOrWriting) throw new Error('请先完成当前导出');
+  choosingOrWriting = true;
+  try {
+    if ((await writer.choose({ filename, mimeType })).canceled) return;
+    await writeChunks(blob);
+  } finally {
+    choosingOrWriting = false;
+  }
+}
+
+async function writeChunks(blob: Blob) {
   try {
     const size = 192 * 1024;
-    for (let i = 0; i < rec.audioBlob.size; i += size) {
-      const part = rec.audioBlob.slice(i, i + size);
+    for (let i = 0; i < blob.size; i += size) {
+      const part = blob.slice(i, i + size);
       const data = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result).split(',')[1]);

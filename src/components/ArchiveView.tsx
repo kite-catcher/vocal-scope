@@ -28,12 +28,10 @@ import { REGISTER_META } from '../audio/types';
 import { frameAt, reviewGate } from '../audio/session';
 import { formatSpanLabel, midiToNoteInfo } from '../audio/musicTheory';
 import { vocalAudioEngine } from '../audio/audioEngine';
-import { ensureV2Acoustics, reclassifyFrames } from '../audio/dsp/registerClassifier';
+import { ensureV2Acoustics, reclassifyFrames, registerLabel } from '../audio/dsp/registerClassifier';
 import {
   analyzeRecordingReport,
   deleteRecording,
-  exportRecordingCsv,
-  exportRecordingWav,
   saveRecording,
   summarizeFrames,
 } from '../storage/recordingStore';
@@ -41,6 +39,8 @@ import { PitchRollCanvas } from './PitchRollCanvas';
 
 interface ArchiveViewProps {
   recordings: PracticeRecording[];
+  exporting: boolean;
+  onExport: (rec: PracticeRecording, format: 'csv' | 'wav') => Promise<void>;
   onRefresh: () => Promise<void>;
   profiles: CalibrationProfile[];
   profile: CalibrationProfile;
@@ -55,6 +55,8 @@ const REG_ORDER: VocalRegister[] = ['chest', 'strong_mix', 'light_mix', 'falsett
 
 export const ArchiveView: React.FC<ArchiveViewProps> = ({
   recordings,
+  exporting,
+  onExport,
   onRefresh,
   profiles,
   profile,
@@ -448,8 +450,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
             )}
             <button
               type="button"
-              onClick={() => exportRecordingCsv(recToExport)}
-              className="cursor-pointer flex items-center gap-1 rounded-xl border border-border bg-overlay px-3 py-1.5 text-xs text-foreground hover:bg-border/60"
+              disabled={exporting}
+              onClick={() => void onExport(recToExport, 'csv')}
+              className="min-h-10 disabled:opacity-50 disabled:cursor-wait cursor-pointer flex items-center gap-1 rounded-xl border border-border bg-overlay px-3 py-1.5 text-xs text-foreground hover:bg-border/60"
             >
               <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-400" />
               导出 CSV
@@ -457,8 +460,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
             {activeRec.audioBlob && (
               <button
                 type="button"
-                onClick={() => exportRecordingWav(activeRec).catch(err => onError(String(err)))}
-                className="cursor-pointer flex items-center gap-1 rounded-xl border border-border bg-overlay px-3 py-1.5 text-xs text-foreground hover:bg-border/60"
+                disabled={exporting}
+                onClick={() => void onExport(activeRec, 'wav')}
+                className="min-h-10 disabled:opacity-50 disabled:cursor-wait cursor-pointer flex items-center gap-1 rounded-xl border border-border bg-overlay px-3 py-1.5 text-xs text-foreground hover:bg-border/60"
               >
                 <Download className="h-3.5 w-3.5 text-sky-400" />
                 导出 WAV
@@ -550,7 +554,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                     {curVoiced && currentFrame ? (
                       <span style={{ color: curMeta.color }}>
                         {midiToNoteInfo(currentFrame.midiFloat, settings.keyRoot, settings.useSolfedge).displayLabel}{' '}
-                        · {currentFrame.register.uncertain ? '声区待确认' : '估计 ' + currentFrame.register.labelZh}
+                        · {registerLabel(currentFrame)}{registerLabel(currentFrame) === '气声倾向' && ' · 声区待确认'}
                       </span>
                     ) : (
                       <span>无声/辅音/换气</span>
@@ -694,7 +698,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-xs font-medium text-muted">当前播放帧状态</span>
                 <span className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${curMeta.bgClass} ${curMeta.textClass}`}>
-                  {curVoiced && currentFrame ? currentFrame.register.uncertain ? '待确认' : currentFrame.register.labelZh : '无声'}
+                  {curVoiced && currentFrame ? registerLabel(currentFrame) : '无声'}
                 </span>
               </div>
               <div className="mb-2.5 flex items-baseline justify-between">
@@ -1027,8 +1031,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   <div className="flex items-center justify-end gap-2 border-t border-border/60 pt-2">
                     <button
                       type="button"
-                      onClick={() => exportRecordingCsv(rec)}
-                      className="cursor-pointer flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-muted hover:bg-overlay hover:text-foreground"
+                      disabled={exporting}
+                      onClick={() => void onExport(rec, 'csv')}
+                      className="min-h-10 disabled:opacity-50 disabled:cursor-wait cursor-pointer flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-muted hover:bg-overlay hover:text-foreground"
                     >
                       <FileSpreadsheet className="h-3.5 w-3.5" />
                       CSV
@@ -1036,8 +1041,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                     {rec.audioBlob && (
                       <button
                         type="button"
-                        onClick={() => exportRecordingWav(rec).catch(err => onError(String(err)))}
-                        className="cursor-pointer flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-muted hover:bg-overlay hover:text-foreground"
+                        disabled={exporting}
+                        onClick={() => void onExport(rec, 'wav')}
+                        className="min-h-10 disabled:opacity-50 disabled:cursor-wait cursor-pointer flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-muted hover:bg-overlay hover:text-foreground"
                       >
                         <Download className="h-3.5 w-3.5" />
                         WAV

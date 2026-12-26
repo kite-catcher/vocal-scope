@@ -316,6 +316,24 @@ function noiseImpact(acoustics: AcousticFeatures) {
   return clamp(((acoustics.noiseRatioDb ?? -45)+28)/7,0,1);
 }
 
+function isMasked(acoustics: AcousticFeatures) {
+  return noiseImpact(acoustics)>.95 && acoustics.hnrDb<10;
+}
+
+// 气声是可听的音色倾向，不表示已经确定声区。保留旧存档的原始分类。
+export function registerLabel(frame:Pick<PitchFrame,'acoustics'|'confidence'|'register'>, professional=false) {
+  const result=frame.register;
+  if (result.register==='unvoiced') return '无声';
+  if (frame.acoustics.clipped || frame.confidence<.65 || isMasked(frame.acoustics)) return '待确认';
+  if (result.register==='breathy') return '气声倾向';
+  if (result.uncertain) return '待确认';
+  if (result.personalMix) return '接近个人混声';
+  if (professional) return REGISTER_META[result.register].label;
+  if (result.register==='chest') return '偏真声';
+  if (result.register==='falsetto') return '偏假声';
+  return '过渡';
+}
+
 export function estimateClosureAndBreathiness(
   acoustics: AcousticFeatures,
   voicedConfidence = 0.9
@@ -352,6 +370,7 @@ export const UNVOICED_ESTIMATION: RegisterEstimation = {
  */
 export class RegisterClassifier {
   private smoothedChest = 0.5;
+  private smoothedNoiseDb = -30;
   private smoothedClosure = 60;
   private smoothedBreath = 30;
   private hasState = false;
@@ -425,14 +444,29 @@ export class RegisterClassifier {
     const limited = acoustics.cppBandHz===8000;
     const female = this.profile.voiceType.startsWith('female');
     const noise = noiseImpact(acoustics);
-    // 在 20 dB 宽带噪声对照中，峰高约衰减一半，同时下调其判断权重。
+    // 高频滚降、周期性减弱可能同时压低 CPP 与高次谐波。仅在这两种迹象并存时
+    // 逐渐转向低阶谐波；不能把所有暗音色或所有低音都解释成真声。
+    // 2.2 kHz 以下不足七阶时，低阶谐波受元音影响大，逐渐退出补偿。
+    const harmonicsBelowBand = 2200 / (440 * 2**((midiFloat-69)/12));
+    // 高频能量随音节变化，短窗平滑后判断通路，避免逐帧在两套证据之间反复切换。
+    const noiseDb = acoustics.noiseRatioDb ?? -30;
+    this.smoothedNoiseDb = this.hasState && noiseDb>this.smoothedNoiseDb
+      ? .8*this.smoothedNoiseDb + .2*noiseDb : noiseDb;
+    // 女声验证集有低音弱假声也呈现相同滚降，保留其大部分原始证据。
+    const rolloff = limited ? (female ? .25 : 1) * clamp((-this.smoothedNoiseDb-38)/5,0,1) *
+      clamp((21-acoustics.hnrDb)/6,0,1) * clamp((harmonicsBelowBand-7)/1.5,0,1) : 0;
+    // 宽带噪声与高频滚降分别处理，兼容已保存的 8 kHz CPP 量程。
     const center = (female ? .95 : 1.2) * (1-.46*noise);
     const peak = limited ? sigmoid((acoustics.cppDb-center)*7) : sigmoid((acoustics.cppDb-1.65)*3);
     const periodic = sigmoid((acoustics.hnrDb - 19)*.25);
     const cppWeight = (limited ? .55-.2*noise : .38) * clamp((midiFloat - 51)/9,.20,1);
-    const evidence = limited
+    const broadband = limited
       ? (.90-cppWeight)*(spectral - noise*.045) + cppWeight*peak + .08*periodic + .02*pitchPrior
       : (.8-cppWeight)*spectral + cppWeight*peak + .15*periodic + .05*pitchPrior;
+    // 倒谱峰在滚降通路中只作辅助。音高先验最多占两成，弱低阶谐波仍保留假声证据。
+    const attenuated = .35*sHER + .30*sH1H2 + .05*spectral + .20*pitchPrior +
+      .10*sigmoid((acoustics.cppDb-center*.5)*4);
+    const evidence = broadband + rolloff*(attenuated-broadband);
     // 只在参考音附近使用个人端点。相邻音区按距离连续混合，避免跨界时突然改判。
     let weighted = 0, total = 0, strongest = 0;
     let personalMix = false;
@@ -482,16 +516,17 @@ export class RegisterClassifier {
     const breathinessScore = Math.round(this.smoothedBreath);
 
     // 带滞回边带的主声区判定
-    const hyst = 0.03;
+    // 滚降时通用证据本身已收窄，避免短暂过渡把后续倾向长期锁在混声区。
+    const hyst = .03 * (1-rolloff*(1-weight));
     let register: VocalRegister;
     let subLabelZh: string;
 
     const breathEnter = this.lastRegister === 'breathy' ? 66 : 72;
     const closureEnter = this.lastRegister === 'breathy' ? 40 : 35;
 
-    const intermediate = Math.abs(chestRatio-.5) < ((limited ? .055 : .075) +
+    const intermediate = Math.abs(chestRatio-.5) < ((limited ? .055-.01*rolloff*(1-weight) : .075) +
       (this.lastRegister === 'strong_mix' || this.lastRegister === 'light_mix' ? hyst : 0));
-    const conflicting = weight < .3 && (
+    const conflicting = weight < .3 && rolloff < .5 && (
       (Math.abs(peak - spectral) > .55 && cppWeight > .2) ||
       (spectral > .5 && periodic < .3 && peak < .25)
     );
@@ -502,12 +537,12 @@ export class RegisterClassifier {
     const breathy = breathinessScore >= breathEnter && closureScore <= closureEnter &&
       (noise<.5 || acoustics.hnrDb < 4);
     const weakEvidence = limited && weight<.3 && Math.abs(chestRatio-.5)<.14;
-    const masked = noise>.95 && acoustics.hnrDb<10;
-    const uncertain = masked || !!acoustics.clipped || voicedConfidence<.65 || breathy || weakEvidence ||
+    const masked = isMasked(acoustics);
+    const uncertain = masked || !!acoustics.clipped || voicedConfidence<.65 || breathy ||
       (!personalMix && (intermediate || upperMix || conflicting));
     if (breathy) {
       register = 'breathy';
-      subLabelZh = '气声倾向 · 声区待确认';
+      subLabelZh = '声区待确认';
     } else if (personalMix || intermediate || upperMix) {
       register = chestRatio >= .5 ? 'strong_mix' : 'light_mix';
       subLabelZh = personalMix ? '接近个人混声参考' : '过渡音色 · 混声待确认';
@@ -535,7 +570,9 @@ export class RegisterClassifier {
         (sTilt - featMean) ** 2) *
       0.25;
     const agreement = clamp(1 - Math.sqrt(featVar) * 1.4, 0.25, 1);
-    const confidence = voicedConfidence * (.55+.45*agreement) *
+    // 接近分界仍可给出倾向，但不得把不足的证据显示为高把握。
+    const reliability = weakEvidence ? .65 : 1 - .25*rolloff*(1-weight);
+    const confidence = voicedConfidence * (.55+.45*agreement) * reliability *
       (uncertain ? clamp(2*Math.abs(chestRatio-.5),.2,.5) : 1);
 
     return {

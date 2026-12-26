@@ -26,7 +26,7 @@ import { vocalAudioEngine } from './audio/audioEngine';
 import { StableRange } from './audio/dsp/stableRange';
 import { VibratoAnalyzer } from './audio/dsp/vibratoAnalyzer';
 import { loadProfiles, loadSettings, saveProfiles, saveSettings } from './storage/profileStore';
-import { exportRecordingWav, listRecordings, saveRecording, summarizeFrames } from './storage/recordingStore';
+import { exportRecordingCsv, exportRecordingWav, listRecordings, saveRecording, summarizeFrames } from './storage/recordingStore';
 import { MonitorView } from './components/MonitorView';
 import { CalibrationView } from './components/CalibrationView';
 import { ArchiveView } from './components/ArchiveView';
@@ -69,6 +69,18 @@ export const App: React.FC = () => {
   const [saveProgress, setSaveProgress] = useState<number | null>(null);
   const [unsaved, setUnsaved] = useState<PracticeRecording | null>(null);
   const [exporting, setExporting] = useState(false);
+  const exportTake = async (rec: PracticeRecording, format: 'csv' | 'wav') => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      if (format === 'csv') await exportRecordingCsv(rec);
+      else await exportRecordingWav(rec);
+    } catch (err) {
+      setErrorBanner(String(err));
+    } finally {
+      setExporting(false);
+    }
+  };
   useEffect(() => {
     if (!unsaved) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
@@ -294,7 +306,7 @@ export const App: React.FC = () => {
   }, [refreshMicDevices, resetMonitor]);
 
   const ensureMicStarted = useCallback(async () =>
-    vocalAudioEngine.isActive() || startInput(settings), [settings, startInput]);
+    vocalAudioEngine.isActive() || (!saving && startInput(settings)), [saving, settings, startInput]);
 
   const toggleMic = async () => {
     if (isListening) {
@@ -500,7 +512,7 @@ export const App: React.FC = () => {
 
             <button
               type="button"
-              disabled={starting}
+              disabled={starting || (saving && !isListening)}
               onClick={() => void toggleMic()}
               className={`cursor-pointer flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition sm:text-sm ${
                 isListening
@@ -525,7 +537,8 @@ export const App: React.FC = () => {
       </header>
 
       {/* PWA 新版本更新提示横幅 */}
-      {needRefresh && !isRecording && !saving && !unsaved && (
+      {exporting && <div role="status" className="mx-auto max-w-[1600px] px-4 pt-3 text-xs text-sky-300">正在导出文件，请保持应用打开…</div>}
+      {needRefresh && !isRecording && !saving && !unsaved && !exporting && (
         <div className="mx-auto mt-2.5 w-full max-w-[1600px] px-3 sm:px-5">
           <div className="flex items-center justify-between gap-3 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-xs text-sky-200">
             <div className="flex items-center gap-2">
@@ -557,12 +570,7 @@ export const App: React.FC = () => {
             <button disabled={exporting} className="min-h-11 rounded-lg bg-amber-200 px-4 text-slate-950"
               onClick={() => void persistTake(unsaved)}>重新保存</button>
             <button disabled={exporting} className="min-h-11 rounded-lg border border-amber-300/50 px-4"
-              onClick={async () => {
-                setExporting(true);
-                try { await exportRecordingWav(unsaved); }
-                catch (err) { setErrorBanner(String(err)); }
-                finally { setExporting(false); }
-              }}>{exporting ? '导出中…' : '导出 WAV'}</button>
+              onClick={() => void exportTake(unsaved, 'wav')}>{exporting ? '导出中…' : '导出 WAV'}</button>
             <button disabled={exporting} className="min-h-11 px-3" onClick={() => {
               if (window.confirm('确定放弃临时录音？未导出的原声将无法恢复。')) {
                 setUnsaved(null);
@@ -672,6 +680,8 @@ export const App: React.FC = () => {
         {tab === 'archive' && (
           <ArchiveView
             recordings={recordings}
+            exporting={exporting}
+            onExport={exportTake}
             onRefresh={refreshRecordings}
             profiles={profiles}
             profile={activeProfile}

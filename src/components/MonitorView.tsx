@@ -2,6 +2,7 @@ import React from 'react';
 import { Trash2, Sparkles } from 'lucide-react';
 import type { CalibrationProfile, PitchFrame, UserSettings, VibratoMetrics } from '../audio/types';
 import { REGISTER_META } from '../audio/types';
+import { registerLabel } from '../audio/dsp/registerClassifier';
 import { KEY_ROOT_NAMES, midiToNoteInfo } from '../audio/musicTheory';
 import { PitchRollCanvas } from './PitchRollCanvas';
 import { VocalDashboard } from './VocalDashboard';
@@ -125,9 +126,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
             <span className="h-3 w-3 rounded-full" style={{ backgroundColor: regMeta.color }} />
             <div className="flex flex-col leading-tight">
               <span className={`text-sm font-semibold ${regMeta.textClass}`}>
-                {voiced && latestFrame ? latestFrame.register.uncertain ? '待确认' :
-                  latestFrame.register.personalMix ? '接近个人混声' : settings.professional ? regMeta.label :
-                  ({chest:'偏真声', falsetto:'偏假声', strong_mix:'过渡', light_mix:'过渡', breathy:'气声倾向', unvoiced:'不确定'})[regMeta.id]
+                {voiced && latestFrame ? registerLabel(latestFrame, settings.professional)
                   : '等待发声'}
               </span>
               <span className="text-[11px] text-muted">
@@ -150,8 +149,8 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <span className="text-muted">{isListening ? '实时检测中' : latestFrame ? '上次结果 · 已停止检测' : '等待开启麦克风'}</span>
         <div className="flex gap-2">
-          <button type="button" className="rounded-xl border border-border px-3 text-muted" onClick={onResetStats}>重置音域</button>
-          <button type="button" className="rounded-xl bg-overlay px-3 text-emerald-300"
+          <button type="button" className="min-h-11 rounded-xl border border-border px-3 py-2 text-muted" onClick={onResetStats}>重置音域</button>
+          <button type="button" className="min-h-11 rounded-xl bg-overlay px-3 py-2 text-emerald-300"
             aria-pressed={!!settings.professional} onClick={() => onUpdateSettings({professional: !settings.professional})}>
             {settings.professional ? '返回简洁模式' : '专业模式'}
           </button>
@@ -241,7 +240,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
           </button>
           <label className="flex items-center gap-2">
             门限偏移
-            <select className="rounded-lg border border-border bg-card px-2" value={settings.noiseGateOffsetDb}
+            <select className="rounded-lg border border-border bg-card min-h-11 px-2 py-1" value={settings.noiseGateOffsetDb}
               onChange={e => onUpdateSettings({noiseGateOffsetDb:Number(e.target.value)})}>
               {Array.from({ length: 16 }, (_, i) => <option key={i} value={i}>+{i} dB</option>)}
             </select>

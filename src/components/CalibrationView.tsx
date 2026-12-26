@@ -12,7 +12,7 @@ import {
 import type { CalibrationProfile, PitchFrame } from '../audio/types';
 import { REGISTER_META } from '../audio/types';
 import {
-  buildCalibrationFromSamples, calibrationFloor, referencePairs,
+  buildCalibrationFromSamples, calibrationFloor, referencePairs, registerLabel,
   DEFAULT_CALIBRATION_PROFILES,
   type CalibrationSampleInput,
 } from '../audio/dsp/registerClassifier';
@@ -478,7 +478,7 @@ export const CalibrationView: React.FC<CalibrationViewProps> = ({
               <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: regMeta.color }} />
               <span className={`font-mono text-xs font-semibold ${regMeta.textClass}`}>
                 {voiced && latestFrame
-                  ? `${midiToNoteInfo(latestFrame.midiFloat).noteName} · ${latestFrame.register.uncertain ? '待确认' : regMeta.shortLabel} · ${latestFrame.register.subLabelZh}`
+                  ? `${midiToNoteInfo(latestFrame.midiFloat).noteName} · ${registerLabel(latestFrame)} · ${latestFrame.register.subLabelZh}`
                   : isListening
                   ? '请发声测试…'
                   : '未开启麦克风'}
