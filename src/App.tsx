@@ -26,7 +26,10 @@ import { vocalAudioEngine } from './audio/audioEngine';
 import { StableRange } from './audio/dsp/stableRange';
 import { VibratoAnalyzer } from './audio/dsp/vibratoAnalyzer';
 import { loadProfiles, loadSettings, saveProfiles, saveSettings } from './storage/profileStore';
-import { exportRecordingCsv, exportRecordingWav, listRecordings, saveRecording, summarizeFrames } from './storage/recordingStore';
+import {
+  exportRecordingBackup, exportRecordingCsv, exportRecordingWav, getRecordingStorage, listRecordings,
+  restoreRecordingBackup, saveRecording, summarizeFrames, type RecordingMeta, type RecordingStorage,
+} from './storage/recordingStore';
 import { MonitorView } from './components/MonitorView';
 import { CalibrationView } from './components/CalibrationView';
 import { ArchiveView } from './components/ArchiveView';
@@ -42,7 +45,9 @@ export const App: React.FC = () => {
   const [practice, setPractice] = useState<PracticeSnapshot>();
   const [profiles, setProfiles] = useState<CalibrationProfile[]>(() => loadProfiles());
   const [settings, setSettings] = useState<UserSettings>(() => loadSettings());
-  const [recordings, setRecordings] = useState<PracticeRecording[]>([]);
+  const [recordings, setRecordings] = useState<RecordingMeta[]>([]);
+  const [storage, setStorage] = useState<RecordingStorage>();
+  const refreshId = useRef(0);
 
   const [engineState, setEngineState] = useState<'loading' | PitchEngineName>('loading');
   const [engineWarning, setEngineWarning] = useState<string | null>(null);
@@ -69,19 +74,28 @@ export const App: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [saveProgress, setSaveProgress] = useState<number | null>(null);
   const [unsaved, setUnsaved] = useState<PracticeRecording | null>(null);
-  const [exporting, setExporting] = useState(false);
-  const exportTake = async (rec: PracticeRecording, format: 'csv' | 'wav') => {
-    if (exporting) return;
-    setExporting(true);
+  const [fileTask, setFileTask] = useState('');
+  const [fileResult, setFileResult] = useState('');
+  const fileBusy = useRef(false);
+  const exporting = !!fileTask;
+  const runFileTask = async (label: string, task: () => Promise<string | void>) => {
+    if (fileBusy.current) return;
+    fileBusy.current = true;
+    setFileTask(label);
+    setFileResult('');
     try {
-      if (format === 'csv') await exportRecordingCsv(rec);
-      else await exportRecordingWav(rec);
+      setFileResult((await task()) || '');
     } catch (err) {
-      setErrorBanner(String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      setErrorBanner((label === '正在校验并恢复录音' ? '备份恢复失败。' : '导出失败。') + message);
+      window.scrollTo(0, 0);
     } finally {
-      setExporting(false);
+      fileBusy.current = false;
+      setFileTask('');
     }
   };
+  const exportTake = (rec: RecordingMeta | PracticeRecording, format: 'csv' | 'wav') =>
+    runFileTask('正在导出文件', () => format === 'csv' ? exportRecordingCsv(rec) : exportRecordingWav(rec));
   useEffect(() => {
     if (!unsaved) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
@@ -111,13 +125,25 @@ export const App: React.FC = () => {
   }, []);
 
   const refreshRecordings = useCallback(async () => {
+    const request = ++refreshId.current;
     try {
       const list = await listRecordings();
+      const stats = await getRecordingStorage(list);
+      if (request !== refreshId.current) return;
       setRecordings(list);
-    } catch {
-      // 忽略首次环境限制
+      setStorage(stats);
+    } catch (err) {
+      if (request === refreshId.current) setErrorBanner('无法读取本机存档。' + String(err));
     }
   }, []);
+
+  const backup = () => runFileTask('正在备份录音', async () =>
+    await exportRecordingBackup() ? '已导出备份，请妥善保存。' : '已取消备份。');
+  const restore = (file: File) => runFileTask('正在校验并恢复录音', async () => {
+    const { restored, skipped } = await restoreRecordingBackup(file);
+    await refreshRecordings();
+    return `已恢复 ${restored} 条，跳过 ${skipped} 条已有记录。`;
+  });
 
   // 注册 PWA 更新检测横幅
   useEffect(() => {
@@ -399,7 +425,7 @@ export const App: React.FC = () => {
   });
 
   const toggleRecord = async () => {
-    if (saving || unsaved || micPending.current) return;
+    if (saving || unsaved || micPending.current || (!isRecording && fileBusy.current)) return;
     if (!isRecording) {
       const ok = await ensureMicStarted();
       if (!ok) return;
@@ -462,7 +488,7 @@ export const App: React.FC = () => {
           <div className="app-controls" data-passive={tab !== 'monitor' && !isListening && !isRecording}>
             <button
               type="button"
-              disabled={saving || starting || !!unsaved}
+              disabled={saving || starting || !!unsaved || (exporting && !isRecording)}
               aria-label={saving ? '正在保存' : isRecording ? '停止并保存录音' : '录制当前练唱'}
               onClick={() => void toggleRecord()}
               title={isRecording ? '停止并保存录音' : '录制当前练唱'}
@@ -507,7 +533,12 @@ export const App: React.FC = () => {
       </header>
 
       {/* PWA 新版本更新提示横幅 */}
-      {exporting && <div role="status" className="mx-auto max-w-[1600px] px-4 pt-3 text-xs text-sky-300">正在导出文件，请保持应用打开…</div>}
+      {exporting && <div role="status" className="mx-auto w-full max-w-[1600px] px-4 pt-3 text-sm text-brand">{fileTask}，请保持应用打开…</div>}
+      {storage?.lowSpace && tab !== 'archive' && (
+        <p role="alert" className="mx-auto w-full max-w-[1600px] px-4 pt-3 text-sm text-[#854100]">
+          本机可用空间不足，录音可能无法保存。请前往「存档与复盘」备份并清理旧录音。
+        </p>
+      )}
       {needRefresh && !isRecording && !saving && !unsaved && !exporting && (
         <div className="mx-auto mt-2.5 w-full max-w-[1600px] px-3 sm:px-5">
           <div className="flex items-center justify-between gap-3 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-xs text-sky-200">
@@ -557,7 +588,7 @@ export const App: React.FC = () => {
           <div className="flex items-start justify-between gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
             <div className="flex items-start gap-2">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{errorBanner || engineWarning}</span>
+              <span role="alert" className="break-words">{errorBanner || engineWarning}</span>
             </div>
             <button
               type="button"
@@ -651,6 +682,11 @@ export const App: React.FC = () => {
         {tab === 'archive' && (
           <ArchiveView
             recordings={recordings}
+            storage={storage}
+            onBackup={backup}
+            onRestore={restore}
+            fileResult={fileTask ? fileTask + '…' : fileResult}
+            backupBlocked={saving || isRecording || !!unsaved || starting}
             exporting={exporting}
             onExport={exportTake}
             onRefresh={refreshRecordings}
@@ -658,7 +694,7 @@ export const App: React.FC = () => {
             profile={activeProfile}
             onUpdateProfile={handleSaveProfile}
             settings={settings}
-            onError={(msg) => setErrorBanner(msg)}
+            onError={setErrorBanner}
             initialOpenId={openArchiveId}
             onConsumeInitialOpen={() => setOpenArchiveId(null)}
           />

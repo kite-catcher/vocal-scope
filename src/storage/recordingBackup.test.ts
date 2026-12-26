@@ -34,6 +34,23 @@ describe('录音备份格式', () => {
     expect(result.audio.size).toBe(1);
     expect(await result.audio.get('shared')?.text()).toBe('test');
   });
+  it('从系统文件恢复时，原声与曲线脱离文件提供方，能独立落盘', async () => {
+    const { snapshot } = fixture();
+    const file = new File([await encodeBackup(snapshot)], '录音.vsbackup');
+    const external = new WeakSet<Blob>();
+    const slice = file.slice.bind(file);
+    file.slice = (...args) => {
+      const piece = slice(...args);
+      external.add(piece);
+      return piece;
+    };
+    const result = await decodeBackup(file);
+    for (const piece of [...result.records.map(r => r.frames), ...result.audio.values()]) {
+      expect(external.has(piece)).toBe(false);
+    }
+    expect(await result.audio.get('shared')?.text()).toBe('test');
+  });
+
   it('即使校验和正确，也拒绝曲线内无法显示的音名或声区', async () => {
     const { snapshot, frame } = fixture();
     for (const invalid of [

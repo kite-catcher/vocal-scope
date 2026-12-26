@@ -130,9 +130,34 @@ async function checkMigration() {
   await s.saveRecording({ ...newRec, id: 'live-5', audioBlob });
   check((await s.loadRecording('live-5')).audioId === saved.audioId && (await s.getRecordingStorage()).audioCount === 3,
     '先存原声再存帧，不增加音频副本');
+  // 任一步同步失败，事务内此前排队的请求也会被中止，不能留下未捕获的拒绝。
+  for (const [table, method] of [['recordings_audio','add'], ['recordings_meta','put'], ['recordings_frames','put']]) {
+    const write = IDBObjectStore.prototype[method];
+    IDBObjectStore.prototype[method] = function (...args) {
+      if (this.name === table) throw new DOMException('空间不足', 'QuotaExceededError');
+      return write.apply(this, args);
+    };
+    let saveError;
+    try { await s.saveRecording({ ...newRec, id: 'live-interrupted', audioBlob }); }
+    catch (e) { saveError = e; }
+    finally { IDBObjectStore.prototype[method] = write; }
+    check(saveError?.name === 'QuotaExceededError' && !(await s.listRecordings()).some(m => m.id === 'live-interrupted'),
+      table + ' 写入失败原子回滚且保留可重试原因');
+  }
   // 从系统文件选择器获得的备份通常是 File，而非内存 Blob。
   const actual = new File([backup], 'test.vsbackup', {type: 'application/octet-stream'});
   check((await s.restoreRecordingBackup(actual)).skipped === 4, '可重新读取 File 备份');
+  // 不等待异步校验，模拟在恢复过程中编辑备注。后发写入必须排在恢复提交之后。
+  await s.deleteRecording('review-2');
+  const operations = await Promise.allSettled([
+    s.restoreRecordingBackup(actual),
+    s.updateRecordingNote('review-2', '恢复后的备注'),
+    s.restoreRecordingBackup(new Blob(['broken'])),
+    s.updateRecordingNote('live-1', '异常后仍可写入'),
+  ]);
+  check(operations.map(x => x.status).join() === 'fulfilled,fulfilled,rejected,fulfilled', '恢复与备注按调用顺序提交，失败不阻塞后续写入');
+  check((await s.loadRecording('review-2')).note === '恢复后的备注' &&
+    (await s.loadRecording('live-1')).note === '异常后仍可写入', '恢复不覆盖后发备注');
   return (await indexedDB.databases()).find(db => db.name === 'vocalscope-db')?.version;
 }
 
@@ -185,7 +210,7 @@ async function stress() {
   const backupMs = performance.now() - startBackup;
   for (const m of list) await s.deleteRecording(m.id);
   const startRestore = performance.now();
-  const result = await s.restoreRecordingBackup(archive);
+  const result = await s.restoreRecordingBackup(new File([archive], 'long.vsbackup'));
   const restoreMs = performance.now() - startRestore;
   const usage = await s.getRecordingStorage();
   if (result.restored !== 20 || usage.frameCount !== 225000 || usage.audioBytes !== 345600880) {
@@ -226,6 +251,37 @@ async function stress() {
         await page.evaluate(seed, broken);
         if (broken) assert.deepEqual(await page.evaluate(checkRollback), [1, 'recordings', 4]);
         else assert.equal(await page.evaluate(checkMigration), 2);
+        if (!broken) {
+          const second = await context.newPage();
+          await second.goto(page.url());
+          await second.addScriptTag({ content: code });
+          // 暂停第一个标签页的文件读取，在第二个标签页尝试更新即将恢复的记录。
+          await page.evaluate(async () => {
+            const s = window.store;
+            const backup = await s.createRecordingBackup();
+            await s.deleteRecording('review-2');
+            const read = backup.slice.bind(backup);
+            const gate = new Promise(resolve => { window.resumeRead = resolve; });
+            backup.slice = (...args) => {
+              const piece = read(...args);
+              backup.slice = read;
+              piece.text = async () => { window.readStarted = true; await gate; return read(...args).text(); };
+              return piece;
+            };
+            window.restore = s.restoreRecordingBackup(backup);
+          });
+          await page.waitForFunction(() => window.readStarted);
+          await second.evaluate(() => {
+            window.pendingNote = window.store.updateRecordingNote('review-2', '跨页备注');
+          });
+          await second.waitForFunction(async () => (await navigator.locks.query()).pending
+            .some(item => item.name === 'vocalscope-recording-writer'), undefined, {timeout: 5000});
+          await page.evaluate(() => { window.resumeRead(); return window.restore; });
+          await second.evaluate(() => window.pendingNote);
+          assert.equal(await page.evaluate(async () => (await window.store.loadRecording('review-2')).note), '跨页备注');
+          await second.close();
+          console.log('PASS: same-page write order, error recovery and cross-tab exclusion');
+        }
         if (!broken && process.argv.includes('--stress')) {
           await page.evaluate(seedStress);
           await page.reload();

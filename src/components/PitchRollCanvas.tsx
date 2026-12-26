@@ -9,7 +9,9 @@ import { BLACK_KEY_WIDTH, PIANO_WIDTH, fitLiveKeyboard, followKeyboard, keyAtPos
 import { pianoSynth } from '../audio/pianoSynth';
 
 interface PitchRollCanvasProps {
-  framesRef: React.MutableRefObject<PitchFrame[]>;
+  /** 实时模式读取引擎缓冲区，复盘模式接收只读曲线。 */
+  framesRef?: React.RefObject<readonly PitchFrame[]>;
+  frames?: readonly PitchFrame[];
   /** 仅用于触发轻量重绘或指示录制中 */
   isLive?: boolean;
   profile: CalibrationProfile;
@@ -27,8 +29,6 @@ interface PitchRollCanvasProps {
   followSignal?: number;
   /** 允许的最大时间轴跨度（复盘整曲时可传 > 60 秒） */
   maxTimeSpanSec?: number;
-  /** 外部递增时自动调整纵轴贴合当前帧数据实际音域 */
-  fitSignal?: number;
   /** 外部递增时缩放到整曲总览 */
   overviewSignal?: number;
   /** 渲染容器最小高度 */
@@ -38,7 +38,8 @@ interface PitchRollCanvasProps {
 const DEFAULT_TIME_SPAN = 10; // 秒
 
 export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
-  framesRef,
+  framesRef: liveFrames,
+  frames: recordingFrames,
   isLive = false,
   profile,
   keyRoot,
@@ -50,7 +51,6 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
   loopRange = null,
   followSignal = 0,
   maxTimeSpanSec = 45,
-  fitSignal = 0,
   overviewSignal = 0,
   heightClass = 'h-[420px] lg:h-full',
 }) => {
@@ -74,11 +74,20 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
   const [selectedFrame, setSelectedFrame] = useState<PitchFrame | null>(null);
 
   const paint = useRef<() => void>(() => {});
+  const offlineFrames = useRef<readonly PitchFrame[]>([]);
+  const framesRef = liveFrames ?? offlineFrames;
+  const display = useRef({ profile, keyRoot, useSolfege, showHarmonics });
+  useEffect(() => {
+    display.current = { profile, keyRoot, useSolfege, showHarmonics };
+    offlineFrames.current = recordingFrames ?? [];
+    paint.current();
+  }, [profile, keyRoot, useSolfege, showHarmonics, recordingFrames]);
+
   const cursor = useRef({ playheadSec, loopRange, selectedFrame });
   useEffect(() => {
     cursor.current = { playheadSec, loopRange, selectedFrame };
     paint.current();
-  }, [playheadSec, loopRange, selectedFrame, followSignal, overviewSignal, fitSignal]);
+  }, [playheadSec, loopRange, selectedFrame, followSignal, overviewSignal]);
 
   // 手势交互 ref
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
@@ -101,7 +110,8 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
 
   // 自动纵轴贴合本段录音实际音域
   useEffect(() => {
-    if (fitSignal <= 0) return;
+    // 父组件以录音 ID 为 key。只在切换录音时贴合，不在微调时重置用户缩放。
+    if (liveFrames) return;
     const frames = framesRef.current;
     let lo = Infinity;
     let hi = -Infinity;
@@ -117,7 +127,7 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
       viewRef.current.midiMin = minM;
       viewRef.current.midiMax = maxM;
     }
-  }, [fitSignal, framesRef]);
+  }, [framesRef, liveFrames]);
 
   const applyOverview = () => {
     const frames = framesRef.current;
@@ -188,6 +198,7 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
     const render = () => {
       rafId = 0;
       const { playheadSec, loopRange, selectedFrame } = cursor.current;
+      const { profile, keyRoot, useSolfege, showHarmonics } = display.current;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = canvas.width / dpr;
       const h = canvas.height / dpr;
@@ -610,7 +621,7 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
       cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [framesRef, isLive, profile, keyRoot, useSolfege, showHarmonics]);
+  }, [framesRef, isLive]);
 
   const pickPianoNote = (localX: number, localY: number, height: number) => {
     const v = viewRef.current;
