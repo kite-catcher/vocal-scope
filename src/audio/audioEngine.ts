@@ -7,6 +7,7 @@ import { encodeWavMono16 } from './wavEncoder';
 export interface AudioEngineCallbacks {
   onReady?: (engine: PitchEngineName, warning?: string) => void;
   onFrames?: (frames: PitchFrame[], engine: PitchEngineName, inferenceMs: number) => void;
+  onOfflineWarning?: (message: string) => void;
   onError?: (message: string) => void;
   onLevelDb?: (db: number) => void;
 }
@@ -60,7 +61,7 @@ export class VocalAudioEngine {
   }
 
   private currentSampleRate = 48000;
-  private engineName: PitchEngineName = 'swiftf0';
+  private engineName: PitchEngineName | null = null;
   private callbacks: AudioEngineCallbacks = {};
   private offlineQueue: Promise<void> = Promise.resolve();
   private cancelOffline?: () => void;
@@ -72,7 +73,7 @@ export class VocalAudioEngine {
   }
 
   public getEngineName(): PitchEngineName {
-    return this.engineName;
+    return this.engineName ?? 'swiftf0';
   }
 
   public getSampleRate(): number {
@@ -399,6 +400,7 @@ export class VocalAudioEngine {
                 reject(new Error(data.error));
                 return;
               }
+              if (data.error) this.callbacks.onOfflineWarning?.('本次离线分析使用 YIN。' + data.error);
               worker.postMessage({
                 type: 'analyze_offline', requestId, gateDb, samples: mono,
                 sampleRate: decoded.sampleRate, profile, a4Hz, confidenceThreshold,
@@ -431,6 +433,7 @@ export class VocalAudioEngine {
     this.stopMic();
     this.worker?.terminate();
     this.worker = null;
+    this.engineName = null;
     this.initialized = false;
   }
 }

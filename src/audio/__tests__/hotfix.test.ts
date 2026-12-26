@@ -63,6 +63,38 @@ it('离线分析隔离于实时线程，失败后释放并继续队列', async (
   engine.dispose();
 });
 
+it.each([false,true])('离线 YIN 初始化失败信号只在实时模型已就绪时拒绝 (已就绪 %s)', async ready=>{
+  const workers: FallbackWorker[]=[];
+  class FallbackWorker {
+    onmessage=(_event:unknown)=>{};
+    terminate=vi.fn();
+    constructor(){ workers.push(this); }
+    postMessage(msg:WorkerRequest) {
+      if (msg.type==='init' && this===workers[0]) {
+        if (ready) this.onmessage({data:{type:'ready',engine:'swiftf0'}});
+      } else if (msg.type==='init') {
+        this.onmessage({data:{type:'ready',engine:'yin',error:'WASM unavailable'}});
+      } else if (msg.type==='analyze_offline') {
+        this.onmessage({data:{type:'offline_result',engine:'yin',frames:[],durationSec:.01}});
+      }
+    }
+  }
+  class Decoder {
+    decodeAudioData() { return {length:480,numberOfChannels:1,sampleRate:48000,getChannelData:()=>new Float32Array(480)}; }
+    close() {}
+  }
+  vi.stubGlobal('window',{location:{href:'http://localhost/'},AudioContext:Decoder});
+  vi.stubGlobal('Worker',FallbackWorker);
+  const engine=new VocalAudioEngine();
+  const profile=getPresetByVoiceType('male');
+  engine.initWorker(profile,440,.5);
+  const job=engine.analyzeAudioFile(new Blob(['a']),profile,440,.5);
+  if (ready) await expect(job).rejects.toThrow('WASM unavailable');
+  else await expect(job).resolves.toMatchObject({engine:'yin'});
+  expect(workers[1].terminate).toHaveBeenCalledOnce();
+  engine.dispose();
+});
+
 it('取消示范音只断开引导通道，保留钢琴试听和节拍器', () => {
   const gains: { disconnect: ReturnType<typeof vi.fn> }[] = [];
   const param = { setValueAtTime() {}, exponentialRampToValueAtTime() {} };

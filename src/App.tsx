@@ -143,6 +143,7 @@ export const App: React.FC = () => {
   // 初始化后台 SwiftF0 Worker 与历史录音列表
   useEffect(() => {
     vocalAudioEngine.setCallbacks({
+      onOfflineWarning: setEngineWarning,
       onReady: (engine, warning) => {
         setEngineState(engine);
         if (warning) setEngineWarning(warning);
