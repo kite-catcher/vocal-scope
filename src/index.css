@@ -1,0 +1,73 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: #0d1420;
+    color: #f8fafc;
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #2c365a #0f1320;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: #0f1320;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: #2c365a;
+    border-radius: 9999px;
+  }
+}
+
+button:disabled,fieldset:disabled { opacity: .55; cursor: not-allowed }
+button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible {
+  outline: 2px solid #75e6c8 !important;
+  outline-offset: 2px;
+}
+header button, nav button, main button, main select { min-height: 40px }
+header button, main button { min-width: 40px }
+nav button[aria-current=page] { color:#75e6c8; background:#1c3038 }
+@media (max-width: 900px), (pointer: coarse) {
+  header button, nav button, main button, main select { min-height: 44px }
+  header button, main button { min-width: 44px }
+}
+.roll-tools button { display:flex; justify-content:center; align-items:center; white-space:nowrap }
+@media (max-width: 520px) {
+  .roll-tools { justify-content:space-between; gap:0 }
+  .roll-tools button { padding:4px }
+  .roll-tools button:last-child svg { display:none }
+}
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.safe-pb {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.safe-pt {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

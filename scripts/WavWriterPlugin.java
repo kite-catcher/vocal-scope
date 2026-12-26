@@ -1,0 +1,92 @@
+package com.vocalscope.app;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
+import android.util.Base64;
+import androidx.activity.result.ActivityResult;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.IOException;
+import java.io.OutputStream;
+
+@CapacitorPlugin(name = "WavWriter")
+public class WavWriterPlugin extends Plugin {
+    private OutputStream output;
+    private boolean choosing;
+
+    @PluginMethod
+    public synchronized void choose(PluginCall call) {
+        if (choosing || output != null) {
+            call.reject("请先完成当前导出");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("audio/wav")
+            .putExtra(Intent.EXTRA_TITLE, call.getString("filename", "recording.wav"));
+        choosing = true;
+        try {
+            startActivityForResult(call, intent, "chosen");
+        } catch (RuntimeException e) {
+            choosing = false;
+            call.reject("无法打开文件选择器", e);
+        }
+    }
+
+    @ActivityCallback
+    private synchronized void chosen(PluginCall call, ActivityResult result) {
+        choosing = false;
+        if (call == null) return;
+        Uri uri = result.getData() == null ? null : result.getData().getData();
+        if (result.getResultCode() != Activity.RESULT_OK || uri == null) {
+            call.resolve(new JSObject().put("canceled", true));
+            return;
+        }
+        try {
+            output = getContext().getContentResolver().openOutputStream(uri, "wt");
+            if (output == null) throw new IOException("No stream");
+            call.resolve(new JSObject().put("canceled", false));
+        } catch (IOException | RuntimeException e) {
+            call.reject("无法打开目标文件", e);
+        }
+    }
+
+    @PluginMethod
+    public synchronized void append(PluginCall call) {
+        try {
+            if (output == null) throw new IOException("No stream");
+            output.write(Base64.decode(call.getString("data"), Base64.NO_WRAP));
+            call.resolve();
+        } catch (IOException | RuntimeException e) {
+            call.reject("WAV 写入失败，请检查剩余空间", e);
+        }
+    }
+
+    @PluginMethod
+    public synchronized void close(PluginCall call) {
+        try {
+            if (output != null) output.close();
+            call.resolve();
+        } catch (IOException e) {
+            call.reject("WAV 保存失败", e);
+        } finally {
+            output = null;
+        }
+    }
+
+    @Override
+    protected synchronized void handleOnDestroy() {
+        try {
+            if (output != null) output.close();
+        } catch (IOException e) {
+            android.util.Log.w("WavWriter", "Closing pending export", e);
+        } finally {
+            output = null;
+        }
+    }
+}

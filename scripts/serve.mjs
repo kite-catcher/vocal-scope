@@ -1,0 +1,228 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import qrcode from 'qrcode-terminal';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..');
+const distDir = path.join(rootDir, 'dist');
+const certsDir = path.join(rootDir, 'certs');
+
+const args = process.argv.slice(2);
+const useHttps = args.includes('--https');
+const autoOpen = args.includes('--open');
+const portIdx = args.indexOf('--port');
+const port = portIdx >= 0 ? Number(args[portIdx + 1]) || (useHttps ? 8443 : 4173) : useHttps ? 8443 : 4173;
+
+if (!fs.existsSync(distDir) || !fs.existsSync(path.join(distDir, 'index.html'))) {
+  console.error('[serve] 未检测到 dist/index.html，请先执行 npm run build');
+  process.exit(1);
+}
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.wasm': 'application/wasm',
+  '.onnx': 'application/octet-stream',
+  '.wav': 'audio/wav',
+};
+
+function getLanIPv4() {
+  const nets = os.networkInterfaces();
+  const candidates = [];
+  for (const [name, addrs] of Object.entries(nets)) {
+    if (!addrs) continue;
+    for (const addr of addrs) {
+      if (addr.family === 'IPv4' && !addr.internal) {
+        // 优先排开虚拟网卡
+        const lower = name.toLowerCase();
+        const isVirtual = /virtual|vmware|vbox|hyper-v|wsl|docker|tap|tun|veth/.test(lower);
+        candidates.push({ ip: addr.address, isVirtual, name });
+      }
+    }
+  }
+  candidates.sort((a, b) => Number(a.isVirtual) - Number(b.isVirtual));
+  return candidates[0]?.ip || '127.0.0.1';
+}
+
+function findOpenSsl() {
+  const candidates = [
+    'D:\\code\\Git\\usr\\bin\\openssl.exe',
+    'openssl.exe',
+    'openssl',
+  ];
+  for (const c of candidates) {
+    if (c.includes('\\')) {
+      if (fs.existsSync(c)) return c;
+    } else {
+      return c;
+    }
+  }
+  return null;
+}
+
+function ensureSelfSignedCert(lanIp) {
+  fs.mkdirSync(certsDir, { recursive: true });
+  const keyPath = path.join(certsDir, 'lan.key');
+  const certPath = path.join(certsDir, 'lan.crt');
+  const ipMarker = path.join(certsDir, 'lan.ip');
+
+  const existingIp = fs.existsSync(ipMarker) ? fs.readFileSync(ipMarker, 'utf8').trim() : '';
+  if (fs.existsSync(keyPath) && fs.existsSync(certPath) && existingIp === lanIp) {
+    return { keyPath, certPath };
+  }
+
+  const openssl = findOpenSsl();
+  if (!openssl) {
+    console.error('[serve] 未找到 OpenSSL，请确认已安装 Git（默认路径 D:\\code\\Git\\usr\\bin\\openssl.exe）。');
+    process.exit(1);
+  }
+
+  const extPath = path.join(certsDir, 'san.cnf');
+  const cnf = [
+    '[req]',
+    'default_bits = 2048',
+    'prompt = no',
+    'default_md = sha256',
+    'distinguished_name = dn',
+    'x509_extensions = v3_ext',
+    '',
+    '[dn]',
+    'CN = VocalScope Local LAN',
+    '',
+    '[v3_ext]',
+    'subjectAltName = @alt_names',
+    'basicConstraints = critical, CA:FALSE',
+    'keyUsage = critical, digitalSignature, keyEncipherment',
+    'extendedKeyUsage = serverAuth',
+    '',
+    '[alt_names]',
+    `IP.1 = ${lanIp}`,
+    'IP.2 = 127.0.0.1',
+    'DNS.1 = localhost',
+    '',
+  ].join('\n');
+  fs.writeFileSync(extPath, cnf, 'utf8');
+
+  execFileSync(
+    openssl,
+    [
+      'req',
+      '-x509',
+      '-nodes',
+      '-days',
+      '365',
+      '-newkey',
+      'rsa:2048',
+      '-keyout',
+      keyPath,
+      '-out',
+      certPath,
+      '-config',
+      extPath,
+    ],
+    { stdio: 'pipe' }
+  );
+  fs.writeFileSync(ipMarker, lanIp, 'utf8');
+  console.log(`[serve] 已生成局域网 HTTPS 证书（覆盖 ${lanIp} / localhost，有效期 365 天）`);
+  return { keyPath, certPath };
+}
+
+function requestHandler(req, res) {
+  const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+  if (urlPath === '/healthz') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('ok');
+    return;
+  }
+
+  let filePath = path.join(distDir, urlPath === '/' ? 'index.html' : urlPath);
+  const resolved = path.resolve(filePath);
+  if (!resolved.startsWith(distDir)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+
+  if (!fs.existsSync(resolved) || fs.statSync(resolved).isDirectory()) {
+    // 静态资源缺失则返回 404，前端路由回落 index.html
+    if (path.extname(urlPath)) {
+      res.writeHead(404);
+      res.end('Not Found');
+      return;
+    }
+    filePath = path.join(distDir, 'index.html');
+  } else {
+    filePath = resolved;
+  }
+
+  const ext = path.extname(filePath).toLowerCase();
+  const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+  const headers = {
+    'Content-Type': contentType,
+    'Cache-Control': ext === '.html' || filePath.endsWith('sw.js') ? 'no-cache' : 'public, max-age=3600',
+  };
+  res.writeHead(200, headers);
+  fs.createReadStream(filePath).pipe(res);
+}
+
+const lanIp = getLanIPv4();
+let server;
+
+if (useHttps) {
+  const { keyPath, certPath } = ensureSelfSignedCert(lanIp);
+  server = https.createServer(
+    {
+      key: fs.readFileSync(keyPath),
+      cert: fs.readFileSync(certPath),
+    },
+    requestHandler
+  );
+} else {
+  server = http.createServer(requestHandler);
+}
+
+const proto = useHttps ? 'https' : 'http';
+server.listen(port, '0.0.0.0', () => {
+  const localUrl = `${proto}://localhost:${port}/`;
+  const lanUrl = `${proto}://${lanIp}:${port}/`;
+  console.log('');
+  console.log('======================================================');
+  console.log('  声域视界 VocalScope 本地服务已启动');
+  console.log(`  PC 本机访问:   ${localUrl}`);
+  if (useHttps) {
+    console.log(`  安卓局域网访问: ${lanUrl}`);
+    console.log('  提示: 手机首次打开会提示自签名证书，点击「高级 → 继续前往」');
+    console.log('        进入后可点浏览器菜单「添加到主屏幕」离线使用！');
+    console.log('');
+    qrcode.generate(lanUrl, { small: true });
+  } else {
+    console.log('  提示: 如需安卓手机局域网麦克风访问，请使用 npm run serve:lan');
+  }
+  console.log('======================================================');
+  console.log('');
+
+  if (autoOpen && process.platform === 'win32') {
+    try {
+      const child = spawn('cmd.exe', ['/c', 'start', '', localUrl], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.unref();
+    } catch {
+      // 自动打开失败时用户仍可手动点击终端打印的地址
+    }
+  }
+});

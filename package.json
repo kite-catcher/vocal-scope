@@ -1,0 +1,42 @@
+{
+  "name": "vocal-scope",
+  "private": true,
+  "version": "1.5.0",
+  "type": "module",
+  "description": "声域视界 VocalScope — 跨平台高精度人声音高、真假声/混声/气声与音域检测软件",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build && node scripts/check-wasm.mjs",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "prepare:assets": "node scripts/prepare-assets.mjs",
+    "serve:pc": "node scripts/serve.mjs",
+    "serve:lan": "node scripts/serve.mjs --https",
+    "cap:sync": "npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "7.6.11",
+    "@capacitor/core": "^7.4.3",
+    "idb": "^8.0.3",
+    "lucide-react": "^0.542.0",
+    "onnxruntime-web": "^1.22.0",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.4.3",
+    "@types/node": "^22.18.0",
+    "@types/react": "^19.1.12",
+    "@types/react-dom": "^19.1.9",
+    "@vitejs/plugin-react": "^5.0.2",
+    "autoprefixer": "^10.4.21",
+    "jsdom": "^26.1.0",
+    "postcss": "^8.5.6",
+    "qrcode-terminal": "^0.12.0",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.9.2",
+    "vite": "^7.1.4",
+    "vite-plugin-pwa": "^1.0.3",
+    "vitest": "^3.2.4"
+  }
+}
