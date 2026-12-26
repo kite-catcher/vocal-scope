@@ -5,7 +5,10 @@ import {readWav, describeInput} from './audio';
 import {inspect, readEntry, resolveSeal, verifySeal, digest} from './audit';
 import {combine, rates, score, type Counts} from './metrics';
 import {reviewWindows} from './review';
-import {singerKey, validate} from './manifest';
+import {makeReviewKit, attachReview} from './reviewKit';
+import {approve, discover, makeRoster} from './importers';
+import {describe, distribution, vowelReport, type ProfileRow} from './distribution';
+import {singerKey, validate, localFile} from './manifest';
 
 const [command, root, manifest, output, lock] = process.argv.slice(2);
 const json = (file:string):unknown => JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''));
@@ -13,7 +16,7 @@ function save(file:string, data:unknown) {
   fs.writeFileSync(file, JSON.stringify(data,null,2)+'\n',{flag:'wx'});
 }
 
-type ResultRow = {group:string; counts:Counts; singer:string; hit:boolean|null};
+type ResultRow = ProfileRow & {source:string; group:string; counts:Counts; hit:boolean|null};
 function summary(entries: ResultRow[]) {
   const counts = combine(entries.map(r=>r.counts));
   const labelled = entries.filter(r=>r.hit!==null);
@@ -31,10 +34,33 @@ function summary(entries: ResultRow[]) {
     return [key,{singers:values.length,mean:values.length ? values.reduce((a,b)=>a+b,0)/values.length : null}];
   }));
   return {samples:entries.length,singers:groups.length,filesWithLabel:labelled.length,
-    filesCorrect:labelled.length ? labelled.filter(e=>e.hit).length : null, counts, rates:rates(counts), macro};
+    filesCorrect:labelled.length ? labelled.filter(e=>e.hit).length : null, counts, rates:rates(counts), macro,
+    distribution:describe(entries.map(r=>r.profile))};
 }
 
 async function run() {
+  if (root && manifest && (command==='roster'||(command==='import'&&output))) {
+    const {entries,excluded}=discover(root);
+    if(command==='roster'){
+      save(manifest,{...makeRoster(entries),excluded});
+      return console.log('待复核',entries.length,'条，已排除',excluded.length,'条非目标录音');
+    }
+    const list=approve(entries,json(manifest));
+    inspect(root,list);
+    save(output,list);
+    return console.log('清单已验证',list.length,'条。盲测锁须单独生成。');
+  }
+  if (command==='attach-review' && root && manifest && output && lock) {
+    const rows=validate(json(manifest));
+    if(rows.length!==1 || rows[0].source!=='personal'||rows[0].split!=='dev')throw Error('需要一份个人开发样本');
+    const {samples,sampleRate}=readEntry(root,rows[0]);
+    const {analyzeOffline}=await import('./runner');
+    const windows=reviewWindows(await analyzeOffline(samples,sampleRate,'male',-54));
+    const kit=makeReviewKit(samples,sampleRate,windows.windows,json(localFile(root,'review-pitch-factor.json')));
+    const list=attachReview(rows,kit,json(localFile(root,'核听进度.json')),json(output));
+    save(lock,list);
+    return console.log('已核验个人开发区间',list[0].segments?.length);
+  }
   if (command==='index-history' && root && manifest) {
     const rows = ['test','validation'].flatMap(group=>fs.readdirSync(path.join(root,group)).sort().flatMap(name=>{
       const match = name.match(/^(\d+)_([mf])_(chest|falsetto)\.wav$/);
@@ -59,16 +85,17 @@ async function run() {
     save(output,result);
     return console.table(result.appMinusSystemDb);
   }
-  if (command==='review' && root && manifest) {
+  if ((command==='review' || (command==='review-kit' && output)) && root && manifest) {
     const {samples,sampleRate}=readWav(fs.readFileSync(root==='-'?0:root));
     const {analyzeOffline} = await import('./runner');
     const windows=reviewWindows(await analyzeOffline(samples,sampleRate,'male',-54));
-    save(manifest, windows);
+    if (command==='review-kit') save(output,makeReviewKit(samples,sampleRate,windows.windows,json(manifest)));
+    else save(manifest, windows);
     return console.log('中高音总帧数',windows.eligible,'候选帧',windows.selected,'连续区间',windows.windows.length);
   }
   if (!['check','seal','dev','holdout','history'].includes(command) || !root || !manifest ||
       (!output && command!=='check') || (command==='holdout' && !lock)) {
-    throw Error('用法见 docs/alpha-evaluation.md。输出须为新文件。');
+    throw Error('用法见 docs/alpha-evaluation.md 和 docs/phase2.md。输出须为新文件。');
   }
   const entries = inspect(root, json(manifest));
   const fingerprint = digest(JSON.stringify(entries));
@@ -99,14 +126,17 @@ async function run() {
     const hit = item.fileLabel ? winner===item.fileLabel : null;
     const singer = command==='history'||item.source==='synthetic' ? '' : item.singer;
     const group = [item.source,item.condition ?? 'all',item.preset].join('/');
-    evaluations.push({group,counts,singer,hit});
+    evaluations.push({group,counts,singer,hit,source:item.source,preset:item.preset,
+      condition:item.condition??'all',profile:distribution(frames)});
   }
   const groups = Object.fromEntries([...new Set(evaluations.map(r=>r.group))].sort().map(group=>
     [group,summary(evaluations.filter(r=>r.group===group))]));
   const model = digest(fs.readFileSync('public/models/swiftf0.onnx'));
+  const vocalSet=evaluations.filter(r=>r.source==='vocalset');
   const result = {protocol:'alpha.1',version:JSON.parse(fs.readFileSync('package.json','utf8')).version,
     command,fingerprint,retainedHistoryDuplicates,model,engine:'swiftf0',a4Hz:440,confidence:.5,
-    gate:command==='history' ? -60 : 'fileGate',overall:summary(evaluations), groups};
+    gate:command==='history' ? -60 : 'fileGate',overall:summary(evaluations), groups,
+    vocalSet:vocalSet.length?vowelReport(vocalSet):undefined};
   save(output,result);
   console.log(command, result.overall.samples, 'samples',result.overall.singers,'singers');
   console.table(Object.entries(groups).map(([group,r])=>({group,files:r.samples,hits:r.filesCorrect,
