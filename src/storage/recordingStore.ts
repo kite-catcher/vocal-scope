@@ -1,30 +1,143 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { archiveDuration } from '../audio/session';
-import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction, type OpenDBCallbacks } from 'idb';
 import type { PitchFrame, PracticeRecording, VocalRegister } from '../audio/types';
 import { StableRange } from '../audio/dsp/stableRange';
 import { midiToNoteInfo } from '../audio/musicTheory';
+import { encodeBackup, decodeBackup, sameAudio, type Snapshot } from './recordingBackup';
 
+export type RecordingMeta = Omit<PracticeRecording, 'frames' | 'audioBlob'> & {
+  audioId?: string;
+  audioBytes: number;
+  frameCount: number;
+  frameBytes: number;
+};
+export type RecordingDetail = PracticeRecording & { audioId?: string };
+
+const stores = ['recordings_meta', 'recordings_frames', 'recordings_audio'] as const;
 interface VocalScopeDB extends DBSchema {
-  recordings: {
+  recordings: { key: string; value: PracticeRecording }; // 仅 v1 迁移使用
+  recordings_meta: {
     key: string;
-    value: PracticeRecording;
-    indexes: { 'by-date': number };
+    value: RecordingMeta;
+    indexes: { 'by-date': number; 'by-audio': string };
   };
+  recordings_frames: { key: string; value: Blob };
+  recordings_audio: { key: string; value: Blob };
 }
 
-let dbPromise: Promise<IDBPDatabase<VocalScopeDB>> | null = null;
+let dbPromise: Promise<IDBPDatabase<VocalScopeDB>> | undefined;
 
-function getDb(): Promise<IDBPDatabase<VocalScopeDB>> {
-  if (!dbPromise) {
-    dbPromise = openDB<VocalScopeDB>('vocalscope-db', 1, {
-      upgrade(db) {
-        const store = db.createObjectStore('recordings', { keyPath: 'id' });
-        store.createIndex('by-date', 'createdAt');
-      },
-    });
+function abortActive(tx: Pick<IDBTransaction, 'abort' | 'error'>) {
+  if (tx.error) return;
+  try { tx.abort(); }
+  catch (error) {
+    // IndexedDB 可能已因同一个失败请求自动回滚。保留触发回滚的原始错误。
+    if (!(error instanceof DOMException && error.name === 'InvalidStateError')) throw error;
   }
-  return dbPromise;
+}
+
+function newAudioId() {
+  // 创建录音时就分配独立原声 ID，避免在同毫秒或跨设备恢复时依赖录音标题及时间。
+  return Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('');
+}
+
+function splitRecording(rec: RecordingDetail, audioId?: string, audioBytes = 0) {
+  const { frames, audioBlob, ...rest } = rec;
+  if (!Array.isArray(frames) || !Number.isFinite(rec.createdAt) || !rec.id ||
+      (audioBlob != null && !(audioBlob instanceof Blob))) {
+    throw new Error('存档的录音、时间或曲线无效');
+  }
+  // 每条曲线单独存为 UTF-8 Blob。备份和原子恢复可复用 Blob，无需同时反序列化整库帧。
+  const curve = new Blob([JSON.stringify(frames)], {type: 'application/json'});
+  const meta: RecordingMeta = {
+    ...rest, ...summarizeFrames(frames), durationSec: archiveDuration(rec),
+    audioId, audioBytes, frameCount: frames.length, frameBytes: curve.size,
+  };
+  return { curve, meta };
+}
+
+type Upgrade = NonNullable<OpenDBCallbacks<VocalScopeDB>['upgrade']>;
+async function migrateV1(db: IDBPDatabase<VocalScopeDB>, tx: Parameters<Upgrade>[3]) {
+  // 只能 await 同一升级事务内的 IDB 请求。任一步失败，浏览器连同表结构一起回滚。
+  const legacy = tx.objectStore('recordings');
+  const count = await legacy.count();
+  const metadata = tx.objectStore('recordings_meta');
+  const curves = tx.objectStore('recordings_frames');
+  const audio = tx.objectStore('recordings_audio');
+  let audioCount = 0;
+  let cursor = await legacy.openCursor();
+  while (cursor) {
+    const item = cursor.value;
+    const audioId = item.audioBlob ? newAudioId() : undefined;
+    const { meta, curve } = splitRecording(item, audioId, item.audioBlob?.size);
+    await metadata.add(meta);
+    await curves.add(curve, item.id);
+    if (audioId && item.audioBlob) {
+      await audio.add(item.audioBlob, audioId);
+      audioCount++;
+    }
+    cursor = await cursor.continue();
+  }
+  if (await metadata.index('by-date').count() !== count || await curves.count() !== count ||
+      await metadata.index('by-audio').count() !== audioCount || await audio.count() !== audioCount) {
+    throw new Error('录音迁移数量不一致');
+  }
+  db.deleteObjectStore('recordings');
+}
+
+function connect() {
+  let upgradeFailure: Error | undefined;
+  return new Promise<IDBPDatabase<VocalScopeDB>>((resolve, reject) => {
+    let blocked = false;
+    const opening = openDB<VocalScopeDB>('vocalscope-db', 2, {
+      upgrade(db, oldVersion, _version, tx) {
+        const meta = db.createObjectStore('recordings_meta', {keyPath: 'id'});
+        meta.createIndex('by-date', 'createdAt');
+        meta.createIndex('by-audio', 'audioId');
+        db.createObjectStore('recordings_frames');
+        db.createObjectStore('recordings_audio');
+        if (oldVersion === 1) {
+          void Promise.all([migrateV1(db, tx), tx.done]).catch(error => {
+            upgradeFailure = new Error('旧录音迁移失败，原库已保留。' + String(error));
+            abortActive(tx);
+          });
+        }
+      },
+      blocked() {
+        blocked = true;
+        reject(new Error('请关闭其他仍在使用旧版的页面，重新打开应用以升级录音库。'));
+      },
+      blocking() {
+        void opening.then(db => db.close());
+        dbPromise = undefined;
+      },
+      terminated() { dbPromise = undefined; },
+    });
+    void opening.then(db => blocked ? db.close() : resolve(db), error => reject(upgradeFailure ?? error));
+  });
+}
+
+function getDb() {
+  return dbPromise ??= connect().catch(error => {
+    dbPromise = undefined;
+    throw error;
+  });
+}
+
+type WriteTransaction = IDBPTransaction<VocalScopeDB, typeof stores, 'readwrite'>;
+async function writeAll<T>(update: (tx: WriteTransaction) => Promise<T>) {
+  const db = await getDb();
+  const tx = db.transaction(stores, 'readwrite', {durability: 'strict'});
+  // 同时等待实际请求及提交。业务校验或序列化异常不会自动终止事务，必须显式回滚。
+  const [result] = await Promise.all([
+    update(tx).catch(error => {
+      abortActive(tx);
+      throw error;
+    }),
+    tx.done,
+  ]);
+  return result;
 }
 
 export function summarizeFrames(frames: PitchFrame[]): {
@@ -164,26 +277,176 @@ export function analyzeRecordingReport(frames: PitchFrame[]): RecordingReport {
   };
 }
 
-export async function listRecordings(): Promise<PracticeRecording[]> {
+export async function listRecordings(): Promise<RecordingMeta[]> {
   const db = await getDb();
-  const all = await db.getAllFromIndex('recordings', 'by-date');
-  // 旧存档只在读取时按新规则重算，保留原始录音和帧。
-  return all.reverse().map(rec => ({ ...rec, ...summarizeFrames(rec.frames), durationSec: archiveDuration(rec) }));
+  return (await db.getAllFromIndex('recordings_meta', 'by-date')).reverse();
 }
 
-export async function saveRecording(rec: PracticeRecording): Promise<void> {
+export async function loadRecording(id: string): Promise<RecordingDetail> {
   const db = await getDb();
-  // 原声和曲线都要求严格持久化，提交失败交由调用方提供重试或导出。
-  const tx = db.transaction('recordings', 'readwrite', { durability: 'strict' });
-  await Promise.all([tx.store.put(rec), tx.done]);
+  const tx = db.transaction(['recordings_meta', 'recordings_frames']);
+  const [meta, curve] = await Promise.all([
+    tx.objectStore('recordings_meta').get(id), tx.objectStore('recordings_frames').get(id), tx.done,
+  ]);
+  if (!meta || !curve) throw new Error('找不到这条录音，请刷新存档列表');
+  const frames: PitchFrame[] = JSON.parse(await curve.text());
+  if (!Array.isArray(frames) || frames.length !== meta.frameCount) throw new Error('录音曲线不完整');
+  return { ...meta, frames };
+}
+
+export async function loadAudio(audioId: string): Promise<Blob> {
+  const audio = await (await getDb()).get('recordings_audio', audioId);
+  if (!audio) throw new Error('找不到这条录音的原声');
+  return audio;
+}
+
+export async function saveRecording(rec: RecordingDetail): Promise<void> {
+  await writeAll(async tx => {
+    const meta = tx.objectStore('recordings_meta');
+    const existing = await meta.get(rec.id);
+    if (existing && rec.audioId && existing.audioId !== rec.audioId) {
+      throw new Error('此录音已经变更，请刷新存档后重试');
+    }
+    // 同一 ID 的第二次保存仅补齐曲线，重解析的新 ID 沿用原来的 audioId。
+    let audioId = existing?.audioId ?? rec.audioId;
+    let audioBytes = existing?.audioBytes ?? 0;
+    let fresh: Blob | undefined;
+    if (audioId && !existing) {
+      const source = await meta.index('by-audio').get(audioId);
+      if (!source) throw new Error('原声已删除，无法另存此次分析');
+      audioBytes = source.audioBytes;
+    } else if (!audioId && rec.audioBlob) {
+      fresh = rec.audioBlob;
+      audioId = newAudioId();
+      audioBytes = fresh.size;
+    }
+    const part = splitRecording(rec, audioId, audioBytes);
+    await Promise.all([
+      meta.put(part.meta),
+      tx.objectStore('recordings_frames').put(part.curve, rec.id),
+      fresh && audioId ? tx.objectStore('recordings_audio').add(fresh, audioId) : undefined,
+    ]);
+  });
+}
+
+export async function updateRecordingNote(id: string, note: string): Promise<void> {
+  const db = await getDb();
+  const tx = db.transaction('recordings_meta', 'readwrite', {durability: 'strict'});
+  await Promise.all([
+    tx.store.get(id).then(record => {
+      if (!record) throw new Error('找不到这条录音，请刷新存档列表');
+      return tx.store.put({ ...record, note });
+    }),
+    tx.done,
+  ]);
 }
 
 export async function deleteRecording(id: string): Promise<void> {
-  const db = await getDb();
-  await db.delete('recordings', id);
+  await writeAll(async tx => {
+    const meta = tx.objectStore('recordings_meta');
+    const item = await meta.get(id);
+    if (!item) return;
+    await meta.delete(id);
+    await tx.objectStore('recordings_frames').delete(id);
+    // 元数据索引是引用计数的唯一来源。删除和检查在同一读写事务内完成。
+    if (item.audioId && await meta.index('by-audio').count(item.audioId) === 0) {
+      await tx.objectStore('recordings_audio').delete(item.audioId);
+    }
+  });
 }
 
-export async function exportRecordingCsv(rec: PracticeRecording): Promise<void> {
+export async function getRecordingStorage() {
+  const recordings = await listRecordings();
+  const audio = new Map<string, number>();
+  let frameCount = 0, frameBytes = 0;
+  for (const rec of recordings) {
+    if (rec.audioId) audio.set(rec.audioId, rec.audioBytes);
+    frameCount += rec.frameCount;
+    frameBytes += rec.frameBytes;
+  }
+  const audioBytes = Array.from(audio.values()).reduce((sum, size) => sum + size, 0);
+  let quota: number | undefined, usage: number | undefined;
+  try {
+    const estimate = await navigator.storage?.estimate?.();
+    quota = estimate?.quota;
+    usage = estimate?.usage;
+  } catch (error) {
+    console.warn('系统未提供存储配额，仍可统计本地录音大小。', error);
+  }
+  // 预留至少约三分钟 48 kHz 单声道 WAV 与曲线的空间。
+  const lowSpace = quota !== undefined && usage !== undefined &&
+    (usage >= quota * .9 || quota - usage < 32 * 1024 * 1024);
+  return { audioBytes, audioCount: audio.size, frameCount, frameBytes, quota, usage, lowSpace };
+}
+
+export async function createRecordingBackup(): Promise<Blob> {
+  const db = await getDb();
+  const tx = db.transaction(stores);
+  const snapshot: Snapshot = { records: [], audio: new Map() };
+  // 同一只读事务冻结快照，只保留 Blob 句柄。校验在事务外分块执行。
+  const collect = async () => {
+    for (const meta of await tx.objectStore('recordings_meta').getAll()) {
+      const frames = await tx.objectStore('recordings_frames').get(meta.id);
+      if (!frames || frames.size !== meta.frameBytes) throw new Error('存档缺少曲线，备份已取消。');
+      snapshot.records.push({ meta, frames });
+      if (meta.audioId && !snapshot.audio.has(meta.audioId)) {
+        const data = await tx.objectStore('recordings_audio').get(meta.audioId);
+        if (!data || data.size !== meta.audioBytes) throw new Error('存档缺少原声，备份已取消。');
+        snapshot.audio.set(meta.audioId, data);
+      }
+    }
+  };
+  await Promise.all([collect(), tx.done]);
+  return encodeBackup(snapshot);
+}
+
+export async function restoreRecordingBackup(file: Blob) {
+  const snapshot = await decodeBackup(file);
+  const db = await getDb();
+  // 导入旧备份时数据库中可能仍有共享原声。先逐字节核验，避免把不同来源的音频错误关联。
+  const reusable = new Set<string>();
+  for (const [id, audio] of snapshot.audio) {
+    const existing = await db.get('recordings_audio', id);
+    if (existing && await sameAudio(existing, audio)) reusable.add(id);
+  }
+  return writeAll(async tx => {
+    const metadata = tx.objectStore('recordings_meta');
+    const originals = tx.objectStore('recordings_audio');
+    const mapped = new Map<string, string>();
+    let restored = 0, skipped = 0;
+    for (const { meta, frames } of snapshot.records) {
+      if (await metadata.getKey(meta.id)) { skipped++; continue; }
+      if (meta.audioId) {
+        const from = meta.audioId;
+        if (!mapped.has(from)) {
+          const audio = snapshot.audio.get(from);
+          if (!audio) throw new Error('备份缺少原声');
+          const collision = await originals.getKey(from);
+          let to = from;
+          if (!collision || !reusable.has(from)) {
+            if (collision) to = newAudioId();
+            await originals.add(audio, to);
+          }
+          mapped.set(from, to);
+        }
+        meta.audioId = mapped.get(from);
+      }
+      await metadata.add(meta);
+      await tx.objectStore('recordings_frames').add(frames, meta.id);
+      restored++;
+    }
+    return { restored, skipped };
+  });
+}
+
+export async function exportRecordingBackup(): Promise<boolean> {
+  const backup = await createRecordingBackup();
+  const date = new Date().toISOString().slice(0, 10);
+  return exportBlob(backup, `VocalScope-${date}.vsbackup`, 'application/octet-stream');
+}
+
+export async function exportRecordingCsv(input: RecordingMeta | RecordingDetail): Promise<void> {
+  const rec = 'frames' in input ? input : await loadRecording(input.id);
   const header = [
     'time_sec',
     'frequency_hz',
@@ -229,31 +492,37 @@ export async function exportRecordingCsv(rec: PracticeRecording): Promise<void> 
   // 加 UTF-8 BOM 方便 Excel 直接打开不乱码
   const csv = '\uFEFF' + [header, ...rows].join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  return exportBlob(blob, `${sanitizeFilename(rec.title)}.csv`, 'text/csv');
+  await exportBlob(blob, `${sanitizeFilename(rec.title)}.csv`, 'text/csv');
 }
 
+type ExportMime = 'audio/wav' | 'text/csv' | 'application/octet-stream';
 interface WavWriter {
-  choose(options: { filename: string; mimeType: 'audio/wav' | 'text/csv' }): Promise<{ canceled: boolean }>;
+  choose(options: { filename: string; mimeType: ExportMime }): Promise<{ canceled: boolean }>;
   append(options: { data: string }): Promise<void>;
   close(): Promise<void>;
 }
 const writer = registerPlugin<WavWriter>('WavWriter');
 
 // Android WebView 不接管 blob: 下载。由系统文件选择器授权单个目标，分块写入。
-export async function exportRecordingWav(rec: PracticeRecording): Promise<void> {
-  if (!rec.audioBlob) return;
-  return exportBlob(rec.audioBlob, `${sanitizeFilename(rec.title)}.wav`, 'audio/wav');
+export async function exportRecordingWav(rec: RecordingMeta | RecordingDetail): Promise<void> {
+  const blob = ('audioBlob' in rec ? rec.audioBlob : undefined) ?? (rec.audioId ? await loadAudio(rec.audioId) : undefined);
+  if (!blob) throw new Error('该录音没有可导出的原声');
+  await exportBlob(blob, `${sanitizeFilename(rec.title)}.wav`, 'audio/wav');
 }
 
 let choosingOrWriting = false;
 
-async function exportBlob(blob: Blob, filename: string, mimeType: 'audio/wav' | 'text/csv') {
-  if (Capacitor.getPlatform() !== 'android') return triggerDownload(blob, filename);
+async function exportBlob(blob: Blob, filename: string, mimeType: ExportMime): Promise<boolean> {
+  if (Capacitor.getPlatform() !== 'android') {
+    triggerDownload(blob, filename);
+    return true;
+  }
   if (choosingOrWriting) throw new Error('请先完成当前导出');
   choosingOrWriting = true;
   try {
-    if ((await writer.choose({ filename, mimeType })).canceled) return;
+    if ((await writer.choose({ filename, mimeType })).canceled) return false;
     await writeChunks(blob);
+    return true;
   } finally {
     choosingOrWriting = false;
   }

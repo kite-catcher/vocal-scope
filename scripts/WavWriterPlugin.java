@@ -29,7 +29,8 @@ public class WavWriterPlugin extends Plugin {
             return;
         }
         String mime = call.getString("mimeType", "audio/wav");
-        if (!"audio/wav".equals(mime) && !"text/csv".equals(mime)) {
+        if (!"audio/wav".equals(mime) && !"text/csv".equals(mime)
+                && !"application/octet-stream".equals(mime)) {
             call.reject("不支持的文件类型");
             return;
         }
