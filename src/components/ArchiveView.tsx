@@ -44,7 +44,7 @@ interface ArchiveViewProps {
   onRefresh: () => Promise<void>;
   profiles: CalibrationProfile[];
   profile: CalibrationProfile;
-  onUpdateProfile: (profile: CalibrationProfile) => void;
+  onUpdateProfile: (profile: CalibrationProfile) => boolean;
   settings: UserSettings;
   onError: (msg: string) => void;
   initialOpenId?: string | null;
@@ -107,6 +107,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
 
   // 切换打开录音时重置微调预览与音频 URL，并自动贴合音域
   useEffect(() => {
+    window.scrollTo(0, 0);
     setUseCurrentProfile(false);
     setEnhance(activeRec?.analysis?.enhanced ?? false);
     const savedProfile = activeRec?.analysis?.profile ?? profile;
@@ -325,10 +326,14 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
       onError('微调保存失败，当前档案未更改。' + String(err));
       return;
     }
-    onUpdateProfile(nextProfile);
+    const profileSaved = onUpdateProfile(nextProfile);
     await onRefresh();
     setActiveRec(updatedRec);
     setTuneDirty(false);
+    if (!profileSaved) {
+      onError('此录音的微调已保存，个人档案写入失败。请检查存储空间后重试。');
+      return;
+    }
     setSavedNotice(true);
     window.setTimeout(() => setSavedNotice(false), 2500);
   };
@@ -384,91 +389,122 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
       frames: previewFrames,
     };
     return (
-      <div className="flex flex-col gap-3">
-        {/* 顶部操作栏 */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-3.5">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                audioRef.current?.pause();
-                setPlaying(false);
-                setActiveRec(null);
-              }}
-              className="cursor-pointer flex shrink-0 items-center gap-1 rounded-xl border border-border bg-overlay px-3 py-1.5 text-xs text-muted hover:text-foreground"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              返回列表
-            </button>
-            <div>
-              <h2 className="text-sm font-semibold text-foreground">{activeRec.title}</h2>
-              <p className="text-[11px] text-muted tabular-nums">
-                {activeRec.frames.length === 0 && '暂无曲线，可重解析 · '}
-                {damaged && '旧曲线有时间错位，请重解析 · '}
-                时长 {activeRec.durationSec.toFixed(1)}s · 稳定音域{' '}
-                {formatSpanLabel(previewSummary.minMidi, previewSummary.maxMidi)} · 距最近半音平均{' '}
-                {previewSummary.avgStabilityCents}¢（未比对原曲）
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {activeRec.audioBlob && (
-              <label className="flex flex-wrap items-center gap-2 text-xs text-muted min-h-11">
-                <input type="checkbox" disabled={reanalyzing} checked={enhance} onChange={e => setEnhance(e.target.checked)} />
-                增强弱声
-                <span>重算门限 {reviewGate(activeRec.analysis?.originalGateDb ?? -60, enhance)} dBFS
-                  {!activeRec.analysis && '（旧档默认）'}{enhance && ' · 可能引入环境声'}
-                </span>
-              </label>
-            )}
-            {activeRec.audioBlob && !tuneDirty && (
-              <label className="flex min-h-11 items-center gap-2 text-xs text-sky-200">
-                <input type="checkbox" disabled={reanalyzing} checked={useCurrentProfile}
-                  onChange={e => setUseCurrentProfile(e.target.checked)} />
-                用当前校准重解析
-              </label>
-            )}
-            {activeRec.audioBlob && tuneDirty && (
-              <span className="text-xs text-pink-200">重解析将使用微调预览</span>
-            )}
-            {activeRec.audioBlob && (
+      <div className="flex flex-col gap-3.5">
+        {/* 二级复盘导航头 + 精简操作栏 */}
+        <div className="rounded-2xl border border-border bg-card p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-2.5">
               <button
                 type="button"
-                disabled={reanalyzing}
-                onClick={() => void handleReanalyzeWithLatestEngine()}
-                title="重新分析原音频并保留原存档"
-                className="cursor-pointer flex items-center gap-1 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-xs text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+                onClick={() => {
+                  audioRef.current?.pause();
+                  setPlaying(false);
+                  setActiveRec(null);
+                }}
+                className="cursor-pointer inline-flex shrink-0 items-center gap-1 rounded-full bg-bg px-3 py-1.5 text-xs font-medium text-brand hover:bg-[#e7f1ff]"
               >
-                {reanalyzing ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <RefreshCw className="h-3.5 w-3.5" />
-                )}
-                <span>{reanalyzing ? `重解析 ${Math.round(analyzeProgress * 100)}%` : '重解析并另存'}</span>
+                <ArrowLeft className="h-3.5 w-3.5" />
+                返回列表
               </button>
-            )}
-            <button
-              type="button"
-              disabled={exporting}
-              onClick={() => void onExport(recToExport, 'csv')}
-              className="min-h-10 disabled:opacity-50 disabled:cursor-wait cursor-pointer flex items-center gap-1 rounded-xl border border-border bg-overlay px-3 py-1.5 text-xs text-foreground hover:bg-border/60"
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-400" />
-              导出 CSV
-            </button>
-            {activeRec.audioBlob && (
+              <div className="min-w-0">
+                <h2 className="truncate text-base font-bold tracking-tight text-foreground sm:text-lg">{activeRec.title}</h2>
+                <p className="mt-0.5 text-xs text-muted tabular-nums">
+                  {activeRec.frames.length === 0 && '暂无曲线，可重解析 · '}
+                  {damaged && '旧曲线有时间错位，请重解析 · '}
+                  时长 {activeRec.durationSec.toFixed(1)}s · 稳定音域{' '}
+                  {formatSpanLabel(previewSummary.minMidi, previewSummary.maxMidi)} · 距最近半音平均{' '}
+                  {previewSummary.avgStabilityCents}¢
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {activeRec.audioBlob && (
+                <button
+                  type="button"
+                  disabled={reanalyzing}
+                  onClick={() => void handleReanalyzeWithLatestEngine()}
+                  title="重新分析原音频并保留原存档"
+                  className="cursor-pointer inline-flex items-center gap-1.5 rounded-full bg-[#e7f1ff] px-3.5 py-1.5 text-xs font-semibold text-[#0058c4] hover:bg-[#d8e8ff] disabled:opacity-50"
+                >
+                  {reanalyzing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  <span>{reanalyzing ? `重解析 ${Math.round(analyzeProgress * 100)}%` : '重解析并另存'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={exporting}
-                onClick={() => void onExport(activeRec, 'wav')}
-                className="min-h-10 disabled:opacity-50 disabled:cursor-wait cursor-pointer flex items-center gap-1 rounded-xl border border-border bg-overlay px-3 py-1.5 text-xs text-foreground hover:bg-border/60"
+                onClick={() => void onExport(recToExport, 'csv')}
+                className="min-h-10 disabled:opacity-50 disabled:cursor-wait cursor-pointer inline-flex items-center gap-1.5 rounded-full border border-border bg-white px-3.5 py-1.5 text-xs font-medium text-foreground hover:bg-bg"
               >
-                <Download className="h-3.5 w-3.5 text-sky-400" />
-                导出 WAV
+                <FileSpreadsheet className="h-3.5 w-3.5 text-muted" />
+                导出 CSV
               </button>
-            )}
+              {activeRec.audioBlob && (
+                <button
+                  type="button"
+                  disabled={exporting}
+                  onClick={() => void onExport(activeRec, 'wav')}
+                  className="min-h-10 disabled:opacity-50 disabled:cursor-wait cursor-pointer inline-flex items-center gap-1.5 rounded-full border border-border bg-white px-3.5 py-1.5 text-xs font-medium text-foreground hover:bg-bg"
+                >
+                  <Download className="h-3.5 w-3.5 text-muted" />
+                  导出 WAV
+                </button>
+              )}
+            </div>
           </div>
+
+          {activeRec.audioBlob && (
+            <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-[#eceef2] pt-3 text-xs">
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={enhance}
+                  aria-label="增强弱声"
+                  disabled={reanalyzing}
+                  className="ios-switch ios-switch-sm"
+                  onClick={() => setEnhance(v => !v)}
+                >
+                  <span className="ios-switch-track" aria-hidden="true">
+                    <span className="ios-switch-thumb" />
+                  </span>
+                </button>
+                <span className="font-medium text-foreground">增强弱声</span>
+                <span className="text-muted tabular-nums">
+                  门限 {reviewGate(activeRec.analysis?.originalGateDb ?? -60, enhance)} dBFS
+                  {!activeRec.analysis && '（旧档）'}{enhance && ' · 可能收环境声'}
+                </span>
+              </div>
+
+              {!tuneDirty ? (
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={useCurrentProfile}
+                    aria-label="用当前校准重解析"
+                    disabled={reanalyzing}
+                    className="ios-switch ios-switch-sm"
+                    onClick={() => setUseCurrentProfile(v => !v)}
+                  >
+                    <span className="ios-switch-track" aria-hidden="true">
+                      <span className="ios-switch-thumb" />
+                    </span>
+                  </button>
+                  <span className="font-medium text-foreground">用当前校准重解析</span>
+                </div>
+              ) : (
+                <span className="rounded-full bg-[#e7f1ff] px-2.5 py-1 text-xs font-medium text-[#0058c4]">
+                  重解析将应用右侧微调预览
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* 主复盘工作区：左侧画布+导览+播放器，右侧同步声带状态+5ms 微调重算 */}
@@ -518,7 +554,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
               </div>
             </div>
 
-            {/* 播放器控制条 */}
+            {/* 播放器控制条（Apple 语音备忘录风） */}
             <div className="rounded-2xl border border-border bg-card p-3.5">
               {audioUrl && (
                 <audio
@@ -533,26 +569,27 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   type="button"
                   disabled={!audioUrl}
                   onClick={togglePlayback}
-                  className="cursor-pointer flex h-10 w-10 items-center justify-center rounded-full bg-emerald-500 text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="cursor-pointer flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-white shadow-sm transition hover:bg-[#005abd] disabled:cursor-not-allowed disabled:bg-[#e5e7ee] disabled:text-muted"
                   aria-label={playing ? '暂停播放' : '播放录音'}
                 >
                   {playing ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
                 </button>
 
-                <div className="flex min-w-[180px] flex-1 flex-col gap-1">
+                <div className="flex min-w-[160px] flex-1 flex-col gap-1.5">
                   <input
                     type="range"
+                    aria-label="播放进度"
                     min={0}
                     max={Math.max(0.1, activeRec.durationSec)}
                     step={0.05}
                     value={playheadSec}
                     onChange={(e) => seekTo(Number(e.target.value))}
-                    className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-overlay accent-emerald-400"
+                    className="w-full cursor-pointer"
                   />
                   <div className="flex justify-between font-mono text-[11px] text-muted tabular-nums">
                     <span>{playheadSec.toFixed(2)}s</span>
                     {curVoiced && currentFrame ? (
-                      <span style={{ color: curMeta.color }}>
+                      <span className={curMeta.textClass}>
                         {midiToNoteInfo(currentFrame.midiFloat, settings.keyRoot, settings.useSolfedge).displayLabel}{' '}
                         · {registerLabel(currentFrame)}{registerLabel(currentFrame) === '气声倾向' && ' · 声区待确认'}
                       </span>
@@ -563,48 +600,50 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   </div>
                 </div>
 
-                <select
-                  aria-label="播放倍速"
-                  value={playbackRate}
-                  onChange={(e) => {
-                    const r = Number(e.target.value);
-                    setPlaybackRate(r);
-                    if (audioRef.current) audioRef.current.playbackRate = r;
-                  }}
-                  className="cursor-pointer rounded-xl border border-border bg-overlay px-2.5 py-1.5 font-mono text-xs text-foreground outline-none"
-                >
-                  <option value={0.5}>0.5x</option>
-                  <option value={0.75}>0.75x</option>
-                  <option value={1}>1.0x</option>
-                </select>
+                <div className="flex shrink-0 items-center gap-2">
+                  <select
+                    aria-label="播放倍速"
+                    value={playbackRate}
+                    onChange={(e) => {
+                      const r = Number(e.target.value);
+                      setPlaybackRate(r);
+                      if (audioRef.current) audioRef.current.playbackRate = r;
+                    }}
+                    className="cursor-pointer rounded-xl border border-[#e2e4ec] bg-[#f5f6f9] pl-2.5 py-1.5 font-mono text-xs text-foreground outline-none"
+                  >
+                    <option value={0.5}>0.5x</option>
+                    <option value={0.75}>0.75x</option>
+                    <option value={1}>1.0x</option>
+                  </select>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (loopRange) {
-                      setLoopRange(null);
-                    } else {
-                      const a = Math.max(0, playheadSec);
-                      const b = Math.min(
-                        activeRec.durationSec,
-                        a + Math.min(6, Math.max(2, activeRec.durationSec - a))
-                      );
-                      setLoopRange([a, b]);
-                    }
-                  }}
-                  className={`cursor-pointer flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs transition ${
-                    loopRange
-                      ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
-                      : 'border-border bg-overlay text-muted hover:text-foreground'
-                  }`}
-                >
-                  <Repeat className="h-3.5 w-3.5" />
-                  <span>
-                    {loopRange
-                      ? `循环 ${loopRange[0].toFixed(1)}–${loopRange[1].toFixed(1)}s`
-                      : 'AB 循环'}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (loopRange) {
+                        setLoopRange(null);
+                      } else {
+                        const a = Math.max(0, playheadSec);
+                        const b = Math.min(
+                          activeRec.durationSec,
+                          a + Math.min(6, Math.max(2, activeRec.durationSec - a))
+                        );
+                        setLoopRange([a, b]);
+                      }
+                    }}
+                    className={`cursor-pointer inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                      loopRange
+                        ? 'bg-[#e7f1ff] text-[#0058c4]'
+                        : 'border border-border bg-white text-muted hover:bg-bg hover:text-foreground'
+                    }`}
+                  >
+                    <Repeat className="h-3.5 w-3.5" />
+                    <span>
+                      {loopRange
+                        ? `循环 ${loopRange[0].toFixed(1)}–${loopRange[1].toFixed(1)}s`
+                        : 'AB 循环'}
+                    </span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -612,17 +651,19 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
           {/* 右侧：同步声带仪表盘 + 5ms 实时声区精调重算 */}
           <aside className="flex flex-col gap-3 lg:col-span-4 xl:col-span-3">
             {/* 复盘声区精调卡 */}
-            <div className="rounded-2xl border border-pink-400/30 bg-card p-3.5">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-xs font-semibold text-pink-300">复盘声区精调（实时重算）</span>
-                {tuneDirty && (
-                  <span className="rounded bg-pink-500/20 px-1.5 py-0.5 text-[10px] text-pink-200">
+            <div className="rounded-2xl border border-border bg-card p-4">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-foreground">复盘声区精调</span>
+                {tuneDirty ? (
+                  <span className="rounded-full bg-[#e7f1ff] px-2 py-0.5 text-[11px] font-medium text-[#0058c4]">
                     预览中
                   </span>
+                ) : (
+                  <span className="text-[11px] text-muted">实时重算</span>
                 )}
               </div>
-              <p className="mb-2.5 text-[11px] leading-relaxed text-muted">
-                拖动滑块可重算整曲声区。胸声、头声和闭合倾向均为声学估计，不能直接反映声带状态。
+              <p className="mb-3 text-xs leading-relaxed text-muted">
+                拖动滑块实时重算整曲声区。声区与闭合倾向均为声学估计。
               </p>
 
               <select
@@ -635,7 +676,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   if (found) setTuneBiasPct(Math.round((found.registerBias ?? 0) * 100));
                   setTuneDirty(true);
                 }}
-                className="mb-2.5 w-full cursor-pointer rounded-lg border border-border bg-overlay px-2 py-1.5 text-xs text-foreground outline-none"
+                className="mb-3 w-full cursor-pointer rounded-[10px] border border-[#e2e4ec] bg-[#f5f6f9] pl-3 py-2 text-xs text-foreground outline-none"
               >
                 {profiles.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -644,12 +685,11 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 ))}
               </select>
 
-              <div className="mb-1 flex items-center justify-between text-[11px]">
-                <span className="text-amber-300">偏真声</span>
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <span className="text-muted">判定偏移</span>
                 <span className="font-mono font-semibold text-foreground tabular-nums">
-                  {tuneBiasPct > 0 ? `+${tuneBiasPct}% 偏假` : tuneBiasPct < 0 ? `${tuneBiasPct}% 偏真` : '0% 中立'}
+                  {tuneBiasPct > 0 ? `+${tuneBiasPct}%（偏假声）` : tuneBiasPct < 0 ? `${tuneBiasPct}%（偏真声）` : '0%（中立）'}
                 </span>
-                <span className="text-sky-300">偏假声</span>
               </div>
               <input
                 type="range"
@@ -662,17 +702,25 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   setTuneBiasPct(Number(e.target.value));
                   setTuneDirty(true);
                 }}
-                className="mb-3 h-2 w-full cursor-pointer appearance-none rounded-lg bg-overlay accent-pink-400"
+                className="w-full cursor-pointer"
               />
+              <div className="mb-3.5 mt-1.5 flex items-center justify-between text-[11px] text-muted">
+                <span>偏真声</span>
+                <span>偏假声</span>
+              </div>
 
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={!tuneDirty || reanalyzing}
                   onClick={() => void handleSaveTunedToProfile()}
-                  className="cursor-pointer flex flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60"
+                  className={`cursor-pointer flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold transition ${
+                    tuneDirty && !reanalyzing
+                      ? 'bg-brand text-white hover:bg-[#005abd]'
+                      : 'bg-[#e8eaef] text-[#7c808d] !opacity-100'
+                  }`}
                 >
-                  {savedNotice ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
+                  {savedNotice && <Check className="h-3.5 w-3.5" />}
                   <span>{savedNotice ? '已保存到档案' : '保存到我的档案'}</span>
                 </button>
                 {tuneDirty && (
@@ -685,7 +733,8 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                       setTuneDirty(false);
                     }}
                     title="重置微调预览"
-                    className="cursor-pointer rounded-xl border border-border bg-overlay p-1.5 text-muted hover:text-foreground"
+                    aria-label="重置微调预览"
+                    className="cursor-pointer rounded-full border border-border bg-white p-2 text-muted hover:bg-bg hover:text-foreground"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                   </button>
@@ -694,15 +743,15 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
             </div>
 
             {/* 播放头同步声带状态 */}
-            <div className="rounded-2xl border border-border bg-card p-3.5">
-              <div className="mb-2 flex items-center justify-between">
+            <div className="rounded-2xl border border-border bg-card p-4">
+              <div className="mb-2 flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-muted">当前播放帧状态</span>
-                <span className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${curMeta.bgClass} ${curMeta.textClass}`}>
+                <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${curMeta.bgClass} ${curMeta.textClass}`}>
                   {curVoiced && currentFrame ? registerLabel(currentFrame) : '无声'}
                 </span>
               </div>
               <div className="mb-2.5 flex items-baseline justify-between">
-                <span className="font-mono text-2xl font-bold" style={{ color: curVoiced ? curMeta.color : '#64748B' }}>
+                <span className="font-mono text-2xl font-bold" style={{ color: curVoiced ? 'var(--blue)' : '#60636c' }}>
                   {curVoiced && currentFrame
                     ? midiToNoteInfo(currentFrame.midiFloat, settings.keyRoot, settings.useSolfedge).displayLabel
                     : '--'}
@@ -711,45 +760,52 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   {curVoiced && currentFrame ? `${currentFrame.frequencyHz.toFixed(1)} Hz · ${currentFrame.cents >= 0 ? '+' : ''}${currentFrame.cents}¢` : '--'}
                 </span>
               </div>
-              <div className="relative mb-2 h-2.5 w-full overflow-hidden rounded-full bg-overlay">
+              <div className="relative mb-3 h-2.5 w-full overflow-hidden rounded-full bg-overlay">
                 <div
                   className="absolute inset-0 opacity-35"
                   style={{ background: 'linear-gradient(90deg, #F59E0B 0%, #EC4899 45%, #A855F7 70%, #38BDF8 100%)' }}
                 />
                 {curVoiced && currentFrame && (
                   <div
-                    className="absolute top-1/2 h-4 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white"
+                    className="absolute top-1/2 h-4 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground ring-2 ring-white shadow-sm"
                     style={{ left: `${Math.max(4, Math.min(96, Math.round(currentFrame.register.headRatio * 100)))}%` }}
                   />
                 )}
               </div>
-              <div className="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
-                <div className="rounded-lg bg-overlay/60 px-2 py-1.5">
-                  <span className="text-muted">闭合倾向（估计）：</span>
-                  <span className="font-mono text-foreground">{curVoiced && currentFrame ? currentFrame.register.closureScore : '--'}</span>
+              <div className="grid grid-cols-2 gap-2 text-xs tabular-nums">
+                <div className="flex items-center justify-between rounded-xl bg-bg px-2.5 py-2">
+                  <span className="text-muted">闭合倾向</span>
+                  <span className="font-mono font-semibold text-foreground">{curVoiced && currentFrame ? currentFrame.register.closureScore : '--'}</span>
                 </div>
-                <div className="rounded-lg bg-overlay/60 px-2 py-1.5">
-                  <span className="text-muted">气声度：</span>
-                  <span className="font-mono text-foreground">{curVoiced && currentFrame ? currentFrame.register.breathinessScore : '--'}</span>
+                <div className="flex items-center justify-between rounded-xl bg-bg px-2.5 py-2">
+                  <span className="text-muted">气声程度</span>
+                  <span className="font-mono font-semibold text-foreground">{curVoiced && currentFrame ? currentFrame.register.breathinessScore : '--'}</span>
                 </div>
               </div>
 
               <button
                 type="button"
                 onClick={() => setShowAcoustics((v) => !v)}
-                className="cursor-pointer mt-2.5 flex w-full items-center justify-between border-t border-border/60 pt-2 text-[11px] text-muted hover:text-foreground"
+                className="cursor-pointer mt-2.5 flex w-full items-center justify-between border-t border-[#eceef2] pt-2.5 text-xs text-muted hover:text-foreground"
               >
                 <span>当前帧声学依据</span>
                 {showAcoustics ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
               </button>
               {showAcoustics && (
-                <div className="mt-2 grid grid-cols-2 gap-1.5 font-mono text-[10px] text-muted tabular-nums">
-                  <span>HER：{curVoiced && currentAc ? `${currentAc.harmonicEnergyRatioDb.toFixed(1)}dB` : '--'}</span>
-                  <span>UHR：{curVoiced && currentAc ? `${currentAc.upperHarmonicRatioDb.toFixed(1)}dB` : '--'}</span>
-                  <span>H1-H2：{curVoiced && currentAc ? `${currentAc.h1h2RobustDb.toFixed(1)}dB` : '--'}</span>
-                  <span>倾斜：{curVoiced && currentAc ? `${currentAc.spectralTiltDbPerOct.toFixed(1)}` : '--'}</span>
-                  <span>HNR：{curVoiced && currentAc ? `${currentAc.hnrDb.toFixed(1)}dB` : '--'}</span>
-                  <span>CPP：{curVoiced && currentAc ? `${currentAc.cppDb.toFixed(1)}dB` : '--'}</span>
+                <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] tabular-nums">
+                  {[
+                    ['HER', curVoiced && currentAc ? `${currentAc.harmonicEnergyRatioDb.toFixed(1)} dB` : '--'],
+                    ['UHR', curVoiced && currentAc ? `${currentAc.upperHarmonicRatioDb.toFixed(1)} dB` : '--'],
+                    ['H1–H2', curVoiced && currentAc ? `${currentAc.h1h2RobustDb.toFixed(1)} dB` : '--'],
+                    ['谱倾斜', curVoiced && currentAc ? currentAc.spectralTiltDbPerOct.toFixed(1) : '--'],
+                    ['HNR', curVoiced && currentAc ? `${currentAc.hnrDb.toFixed(1)} dB` : '--'],
+                    ['CPP', curVoiced && currentAc ? `${currentAc.cppDb.toFixed(1)} dB` : '--'],
+                  ].map(([k, v]) => (
+                    <div key={k} className="flex items-center justify-between rounded-lg bg-bg px-2 py-1">
+                      <span className="text-muted">{k}</span>
+                      <span className="font-mono text-foreground">{v}</span>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
@@ -757,20 +813,20 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         </div>
 
         {/* 本曲声区分布与过渡参考 */}
-        <div className="rounded-2xl border border-border bg-card p-4">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="rounded-2xl border border-border bg-card p-4 sm:p-5">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <BarChart3 className="h-4 w-4 text-sky-400" />
+              <BarChart3 className="h-4 w-4 text-brand" />
               <h3 className="text-sm font-semibold text-foreground">本曲声区分布与过渡参考</h3>
             </div>
-            <span className="text-[11px] text-muted tabular-nums">
+            <span className="text-xs text-muted tabular-nums">
               有效发声 {report.voicedDurationSec}s（共 {report.totalVoicedFrames} 帧）
             </span>
           </div>
 
-          <p className="mb-3 text-xs leading-relaxed text-muted">
-            {uncertainFrames > 0 && <>含 {uncertainFrames} 帧待确认的声区估计，图中保留其音高和候选标签。</>}
-            混声和过渡位置仅供回听定位，不能据此确定个人换声区。
+          <p className="mb-3.5 text-xs leading-relaxed text-muted">
+            {uncertainFrames > 0 && <>含 {uncertainFrames} 帧待确认估计（保留音高与候选标签）。</>}
+            过渡位置仅供回听定位，不能直接替代个人换声区校准。
           </p>
           {/* 快捷跳转指标卡 */}
           <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -778,10 +834,10 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
               type="button"
               disabled={!report.peakLowFrame}
               onClick={() => report.peakLowFrame && seekTo(report.peakLowFrame.timeSec)}
-              className="cursor-pointer rounded-xl border border-border bg-overlay/50 p-3 text-left transition hover:border-amber-400/50 disabled:cursor-default"
+              className="cursor-pointer rounded-xl border border-border bg-bg p-3 text-left transition hover:border-brand/45 hover:bg-[#eef5ff] disabled:cursor-default"
             >
-              <div className="text-[11px] text-muted">稳定最低音（点跳转）</div>
-              <div className="mt-0.5 font-mono text-base font-bold text-amber-300 tabular-nums">
+              <div className="text-[11px] text-muted">稳定最低音 · 点跳转</div>
+              <div className="mt-1 font-mono text-base font-bold text-brand tabular-nums">
                 {report.peakLowFrame
                   ? `${midiToNoteInfo(report.peakLowFrame.midiFloat).noteName} @ ${report.peakLowFrame.timeSec.toFixed(1)}s`
                   : '--'}
@@ -791,26 +847,26 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
               type="button"
               disabled={!report.peakHighFrame}
               onClick={() => report.peakHighFrame && seekTo(report.peakHighFrame.timeSec)}
-              className="cursor-pointer rounded-xl border border-border bg-overlay/50 p-3 text-left transition hover:border-sky-400/50 disabled:cursor-default"
+              className="cursor-pointer rounded-xl border border-border bg-bg p-3 text-left transition hover:border-brand/45 hover:bg-[#eef5ff] disabled:cursor-default"
             >
-              <div className="text-[11px] text-muted">稳定最高音（点跳转）</div>
-              <div className="mt-0.5 font-mono text-base font-bold text-sky-300 tabular-nums">
+              <div className="text-[11px] text-muted">稳定最高音 · 点跳转</div>
+              <div className="mt-1 font-mono text-base font-bold text-brand tabular-nums">
                 {report.peakHighFrame
                   ? `${midiToNoteInfo(report.peakHighFrame.midiFloat).noteName} @ ${report.peakHighFrame.timeSec.toFixed(1)}s`
                   : '--'}
               </div>
             </button>
-            <div className="rounded-xl border border-border bg-overlay/50 p-3">
-              <div className="text-[11px] text-muted">声区分布变化（非个人换声点）</div>
-              <div className="mt-0.5 font-mono text-base font-bold text-pink-300 tabular-nums">
+            <div className="rounded-xl border border-border bg-bg p-3">
+              <div className="text-[11px] text-muted">声区分布变化（参考）</div>
+              <div className="mt-1 font-mono text-base font-bold text-foreground tabular-nums">
                 {report.detectedPassaggioMidi !== null
                   ? midiToNoteInfo(report.detectedPassaggioMidi).noteName
                   : '未检出明显切换'}
               </div>
             </div>
-            <div className="rounded-xl border border-border bg-overlay/50 p-3">
+            <div className="rounded-xl border border-border bg-bg p-3">
               <div className="text-[11px] text-muted">真声/强混最高音</div>
-              <div className="mt-0.5 font-mono text-base font-bold text-foreground tabular-nums">
+              <div className="mt-1 font-mono text-base font-bold text-foreground tabular-nums">
                 {previewSummary.chestMaxMidi > 0
                   ? midiToNoteInfo(previewSummary.chestMaxMidi).noteName
                   : '--'}
@@ -818,71 +874,90 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
             </div>
           </div>
 
-          {/* 五类声区精确占比 */}
-          <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
-            {REG_ORDER.map((key) => {
-              const meta = REGISTER_META[key];
-              const stat = report.perRegister[key];
-              return (
-                <div key={key} className="rounded-xl border border-border/70 bg-bg/60 p-2.5">
-                  <div className="flex items-center gap-1.5 text-[11px] text-muted">
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: meta.color }} />
-                    <span>{meta.shortLabel}</span>
+          {/* Apple 储存空间式堆叠声区占比条 + 紧凑横向图例（彻底替代 2+2+1 零值卡片） */}
+          <div className="mb-4 rounded-xl bg-bg p-3.5">
+            <div className="mb-2.5 flex h-3 w-full gap-[2px] overflow-hidden rounded-full bg-[#e3e5ec]">
+              {REG_ORDER.map((key) => {
+                const stat = report.perRegister[key];
+                if (stat.pct <= 0) return null;
+                return (
+                  <div
+                    key={key}
+                    title={`${REGISTER_META[key].shortLabel} ${stat.pct}% (${stat.seconds}s)`}
+                    style={{ width: `${stat.pct}%`, backgroundColor: REGISTER_META[key].color }}
+                  />
+                );
+              })}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs tabular-nums">
+              {REG_ORDER.map((key) => {
+                const meta = REGISTER_META[key];
+                const stat = report.perRegister[key];
+                return (
+                  <div key={key} className={`flex items-center gap-1.5 ${stat.pct === 0 ? 'opacity-50' : ''}`}>
+                    <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: meta.color }} />
+                    <span className="text-muted">{meta.shortLabel}</span>
+                    <span className="font-mono font-semibold text-foreground">{stat.pct}%</span>
+                    <span className="font-mono text-[11px] text-muted">({stat.seconds}s)</span>
                   </div>
-                  <div className="mt-1 flex items-baseline justify-between font-mono tabular-nums">
-                    <span className="text-sm font-bold text-foreground">{stat.pct}%</span>
-                    <span className="text-[10px] text-muted">{stat.seconds}s</span>
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
 
           {/* 音高-声区堆叠分布柱状图 */}
-          {report.pitchBins.length > 0 && (
-            <div>
-              <div className="mb-2 text-xs text-muted">
-                各音高上的声区分布（越往右音越高，直观找到自己开始切混声/假声的音高）
-              </div>
-              <div className="flex items-end gap-1.5 overflow-x-auto rounded-xl border border-border/70 bg-bg/70 p-3 pb-2">
-                {report.pitchBins.map((bin) => {
-                  const maxTotal = Math.max(...report.pitchBins.map((b) => b.total), 1);
-                  const barH = Math.max(16, Math.round((bin.total / maxTotal) * 92));
-                  return (
-                    <div key={bin.midi} className="flex shrink-0 flex-col items-center gap-1" style={{ minWidth: 26 }}>
-                      <div
-                        className="flex w-5 flex-col-reverse overflow-hidden rounded-t-md bg-overlay"
-                        style={{ height: barH }}
-                        title={`${bin.noteName}: ${bin.total} 帧`}
-                      >
-                        {REG_ORDER.map((rk) => {
-                          const c = bin.counts[rk];
-                          if (!c) return null;
-                          return (
-                            <div
-                              key={rk}
-                              style={{
-                                height: `${(c / bin.total) * 100}%`,
-                                backgroundColor: REGISTER_META[rk].color,
-                              }}
-                            />
-                          );
-                        })}
+          {report.pitchBins.length > 0 && (() => {
+            const maxTotal = Math.max(...report.pitchBins.map((b) => b.total), 1);
+            return (
+              <div>
+                <div className="mb-2 text-xs text-muted">
+                  各音高上的声区分布（从左到右音高递增，便于定位混声/假声切入音高）
+                </div>
+                <div className="flex items-end gap-2 overflow-x-auto rounded-xl border border-border/70 bg-bg p-3.5 pb-2.5">
+                  {report.pitchBins.map((bin) => {
+                    const barH = Math.max(16, Math.round((bin.total / maxTotal) * 92));
+                    return (
+                      <div key={bin.midi} className="flex shrink-0 flex-col items-center gap-1" style={{ minWidth: 28 }}>
+                        <div
+                          className="flex w-5 flex-col-reverse overflow-hidden rounded-t-md bg-overlay"
+                          style={{ height: barH }}
+                          title={`${bin.noteName}: ${bin.total} 帧`}
+                        >
+                          {REG_ORDER.map((rk) => {
+                            const c = bin.counts[rk];
+                            if (!c) return null;
+                            return (
+                              <div
+                                key={rk}
+                                style={{
+                                  height: `${(c / bin.total) * 100}%`,
+                                  backgroundColor: REGISTER_META[rk].color,
+                                }}
+                              />
+                            );
+                          })}
+                        </div>
+                        <span className="font-mono text-[10px] text-muted">{bin.noteName}</span>
                       </div>
-                      <span className="font-mono text-[9px] text-muted">{bin.noteName}</span>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="archive-list flex flex-col gap-4">
+      <header className="page-header !mb-1">
+        <div>
+          <h1>存档与复盘</h1>
+          <p>所有录音与逐帧音高分析均仅保存在本机，不上传云端。</p>
+        </div>
+      </header>
       {/* 导入音频文件离线全精度分析区 */}
       <div
         onDragOver={(e) => e.preventDefault()}
@@ -891,7 +966,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
           const f = e.dataTransfer.files?.[0];
           if (f && !analyzing) void handleImportFile(f);
         }}
-        className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card/70 px-6 py-8 text-center transition hover:border-sky-400/50"
+        className="flex flex-col items-center justify-between gap-4 rounded-2xl border border-dashed border-[#d4d9e6] bg-white/80 px-5 py-5 text-center transition hover:border-brand/50 hover:bg-white sm:flex-row sm:px-6 sm:text-left"
       >
         <input
           ref={fileInputRef}
@@ -905,29 +980,35 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
           }}
         />
         {analyzing ? (
-          <div className="flex w-full max-w-md flex-col items-center gap-3">
-            <Loader2 className="h-7 w-7 animate-spin text-sky-400" />
+          <div className="flex w-full flex-col items-center gap-2.5 py-2">
+            <Loader2 className="h-6 w-6 animate-spin text-brand" />
             <div className="text-sm font-medium text-foreground">
               正在运行全精度 SwiftF0 离线分析… {Math.round(analyzeProgress * 100)}%
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-overlay">
+            <div className="h-2 w-full max-w-md overflow-hidden rounded-full bg-overlay">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-[width] duration-150"
+                className="h-full rounded-full bg-brand transition-[width] duration-150"
                 style={{ width: `${Math.round(analyzeProgress * 100)}%` }}
               />
             </div>
           </div>
         ) : (
           <>
-            <Upload className="mb-2 h-8 w-8 text-sky-400" />
-            <div className="text-sm font-semibold text-foreground">导入清唱录音，离线复盘</div>
-            <p className="mt-1 max-w-lg text-xs text-muted">
-              支持拖入或选择 .wav / .mp3 / .m4a / .ogg 音频。全程在本地浏览器 Worker 内使用 SwiftF0 批处理窗口提取音高曲线与真/假/混/气声分布，不上传任何音频。
-            </p>
+            <div className="flex flex-col items-center gap-3 sm:flex-row">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#e9f2ff] text-brand">
+                <Upload className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="text-sm font-semibold text-foreground">导入清唱录音，离线逐帧复盘</div>
+                <p className="mt-0.5 text-xs text-muted">
+                  拖入或选择 WAV、MP3、M4A、OGG 或 FLAC，全程在本机完成音高与声区分析。
+                </p>
+              </div>
+            </div>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="cursor-pointer mt-4 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-sky-400"
+              className="cursor-pointer shrink-0 rounded-full bg-brand px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#005abd]"
             >
               选择音频文件分析
             </button>
@@ -941,7 +1022,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
           <h2 className="text-sm font-semibold text-foreground">
             本地存档与分析记录（{recordings.length}）
           </h2>
-          <span className="text-xs text-muted">保存在浏览器本地 IndexedDB</span>
+          <span className="text-xs text-muted">仅保存在本机</span>
         </div>
 
         {recordings.length === 0 ? (
@@ -955,7 +1036,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
               return (
                 <div
                   key={rec.id}
-                  className="flex flex-col gap-2.5 rounded-2xl border border-border bg-card p-4"
+                  className="flex flex-col gap-2.5 rounded-2xl border border-border bg-card p-4 transition-all duration-200 hover:-translate-y-[1px] hover:shadow-md"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -967,14 +1048,14 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setActiveRec(rec)}
-                      className="cursor-pointer shrink-0 rounded-xl border border-emerald-400/40 bg-emerald-500/20 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/30"
+                      className="cursor-pointer shrink-0 rounded-full bg-[#e7f1ff] px-3.5 py-1.5 text-xs font-semibold text-[#0058c4] transition hover:bg-[#d8e8ff]"
                     >
                       逐帧复盘
                     </button>
                   </div>
 
-                  {/* 声区分布彩色条 */}
-                  <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-overlay">
+                  {/* 声区分布纤细彩色条 */}
+                  <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[#e6e8ef]">
                     {totalVoiced > 0 &&
                       REG_ORDER.map((k) => {
                         const pct = ((rec.registerDistribution[k] ?? 0) / totalVoiced) * 100;
@@ -989,12 +1070,12 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                       })}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted tabular-nums">
-                    <span>稳定音域：{formatSpanLabel(rec.minMidi, rec.maxMidi)}</span>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted tabular-nums">
+                    <span>音域：{formatSpanLabel(rec.minMidi, rec.maxMidi)}</span>
                     <span>
                       真声/强混最高：{rec.chestMaxMidi > 0 ? midiToNoteInfo(rec.chestMaxMidi).noteName : '--'}
                     </span>
-                    <span>距最近半音平均 {rec.avgStabilityCents}¢</span>
+                    <span>平均偏差 {rec.avgStabilityCents}¢</span>
                   </div>
 
                   {/* 备注编辑 */}
@@ -1005,12 +1086,12 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                         value={noteDraft}
                         onChange={(e) => setNoteDraft(e.target.value)}
                         placeholder="写下发声感受或换声点笔记…"
-                        className="flex-1 rounded-lg border border-border bg-overlay px-2.5 py-1 text-xs text-foreground outline-none focus:border-sky-400"
+                        className="flex-1 rounded-xl border border-border bg-bg px-3 py-1.5 text-xs text-foreground outline-none focus:border-brand"
                       />
                       <button
                         type="button"
                         onClick={() => void handleSaveNote(rec)}
-                        className="cursor-pointer rounded-lg bg-sky-500 px-2.5 py-1 text-xs font-medium text-slate-950"
+                        className="cursor-pointer rounded-full bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#005abd]"
                       >
                         <Save className="h-3.5 w-3.5" />
                       </button>
@@ -1022,18 +1103,18 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                         setEditingNoteId(rec.id);
                         setNoteDraft(rec.note);
                       }}
-                      className="cursor-pointer text-left text-xs text-slate-400 hover:text-slate-200"
+                      className="cursor-pointer text-left text-xs text-muted hover:text-foreground"
                     >
                       {rec.note || '点击添加练唱备注…'}
                     </button>
                   )}
 
-                  <div className="flex items-center justify-end gap-2 border-t border-border/60 pt-2">
+                  <div className="flex items-center justify-end gap-1.5 border-t border-[#eceef2] pt-2">
                     <button
                       type="button"
                       disabled={exporting}
                       onClick={() => void onExport(rec, 'csv')}
-                      className="min-h-10 disabled:opacity-50 disabled:cursor-wait cursor-pointer flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-muted hover:bg-overlay hover:text-foreground"
+                      className="min-h-10 disabled:opacity-50 disabled:cursor-wait cursor-pointer inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-muted hover:bg-bg hover:text-foreground"
                     >
                       <FileSpreadsheet className="h-3.5 w-3.5" />
                       CSV
@@ -1043,7 +1124,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                         type="button"
                         disabled={exporting}
                         onClick={() => void onExport(rec, 'wav')}
-                        className="min-h-10 disabled:opacity-50 disabled:cursor-wait cursor-pointer flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-muted hover:bg-overlay hover:text-foreground"
+                        className="min-h-10 disabled:opacity-50 disabled:cursor-wait cursor-pointer inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-muted hover:bg-bg hover:text-foreground"
                       >
                         <Download className="h-3.5 w-3.5" />
                         WAV
@@ -1052,7 +1133,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleDelete(rec.id)}
-                      className="cursor-pointer flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-red-400 hover:bg-red-500/15"
+                      className="cursor-pointer inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-[#c52432] hover:bg-[#fff0ef]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       删除

@@ -95,6 +95,8 @@ export interface RegisterReference {
 }
 
 export interface ReferencePair {
+  /** 选定的参考音。旧档缺省时按真声实测中位值取整。 */
+  targetMidi?: number;
   chestRef: RegisterReference;
   falsettoRef: RegisterReference;
   mixRef?: RegisterReference;
@@ -114,6 +116,8 @@ export interface CalibrationProfile {
   passaggioLowMidi: number;
   passaggioHighMidi: number;
   paired?: boolean;
+  /** 仅用于确定保存位置，声学比较仍使用 chestRef.midi 的实测中位值。 */
+  targetMidi?: number;
   /** 其他音高的同音校准。最新一组继续使用原有顶层字段。 */
   otherPairs?: ReferencePair[];
   slideCenters?: [number, number];
@@ -176,7 +180,7 @@ export const REGISTER_META: Record<VocalRegister, RegisterMeta> = {
     label: '真声 / 胸声',
     shortLabel: '真声',
     color: '#F59E0B',
-    bgClass: 'bg-amber-500/20 border-amber-400/50',
+    bgClass: 'bg-amber-500/12 border-amber-500/25',
     textClass: 'text-amber-300',
     description: '声带全厚度振动（M1），低中频泛音扎实、音色饱满',
   },
@@ -185,7 +189,7 @@ export const REGISTER_META: Record<VocalRegister, RegisterMeta> = {
     label: '强混声 / 胸混',
     shortLabel: '强混',
     color: '#EC4899',
-    bgClass: 'bg-pink-500/20 border-pink-400/50',
+    bgClass: 'bg-pink-500/12 border-pink-500/25',
     textClass: 'text-pink-300',
     description: '真假比例均衡且闭合集中，兼顾厚度与高频穿透力',
   },
@@ -194,7 +198,7 @@ export const REGISTER_META: Record<VocalRegister, RegisterMeta> = {
     label: '弱混声 / 头混',
     shortLabel: '弱混',
     color: '#A855F7',
-    bgClass: 'bg-purple-500/20 border-purple-400/50',
+    bgClass: 'bg-purple-500/12 border-purple-500/25',
     textClass: 'text-purple-300',
     description: '头声主导但保留清晰芯子与闭合，过渡柔和连贯',
   },
@@ -203,7 +207,7 @@ export const REGISTER_META: Record<VocalRegister, RegisterMeta> = {
     label: '假声 / 头声',
     shortLabel: '假声',
     color: '#38BDF8',
-    bgClass: 'bg-sky-500/20 border-sky-400/50',
+    bgClass: 'bg-sky-500/12 border-sky-500/25',
     textClass: 'text-sky-300',
     description: '声带边缘变薄振动（M2），基频突出、高频泛音衰减陡峭',
   },
@@ -212,7 +216,7 @@ export const REGISTER_META: Record<VocalRegister, RegisterMeta> = {
     label: '气声',
     shortLabel: '气声',
     color: '#2DD4BF',
-    bgClass: 'bg-teal-500/20 border-teal-400/50',
+    bgClass: 'bg-teal-500/12 border-teal-500/25',
     textClass: 'text-teal-300',
     description: '声门闭合偏松、空气噪声成分较高，谐噪比与倒谱峰下降',
   },
@@ -220,9 +224,9 @@ export const REGISTER_META: Record<VocalRegister, RegisterMeta> = {
     id: 'unvoiced',
     label: '静音 / 辅音',
     shortLabel: '无声',
-    color: '#64748B',
-    bgClass: 'bg-slate-700/30 border-slate-500/40',
-    textClass: 'text-slate-400',
+    color: '#8E929E',
+    bgClass: 'bg-overlay border-border',
+    textClass: 'text-muted',
     description: '未检测到稳定周期性人声基频',
   },
 };

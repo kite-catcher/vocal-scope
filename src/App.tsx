@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Activity,
+  AudioLines,
   Sliders,
   Music,
   FolderArchive,
@@ -31,7 +31,7 @@ import { MonitorView } from './components/MonitorView';
 import { CalibrationView } from './components/CalibrationView';
 import { ArchiveView } from './components/ArchiveView';
 import { captureGate, shortcutFor } from './audio/session';
-import { PracticeControls } from './components/PracticeControls';
+import { PracticeControls, type PracticeSnapshot } from './components/PracticeControls';
 
 type AppTab = 'monitor' | 'calibrate' | 'practice' | 'archive';
 
@@ -39,6 +39,7 @@ const MAX_LIVE_FRAMES = 60 * 180; // 最多保留约 3 分钟实时帧，防内�
 
 export const App: React.FC = () => {
   const [tab, setTab] = useState<AppTab>('monitor');
+  const [practice, setPractice] = useState<PracticeSnapshot>();
   const [profiles, setProfiles] = useState<CalibrationProfile[]>(() => loadProfiles());
   const [settings, setSettings] = useState<UserSettings>(() => loadSettings());
   const [recordings, setRecordings] = useState<PracticeRecording[]>([]);
@@ -226,10 +227,6 @@ export const App: React.FC = () => {
     });
   }, [settings]);
 
-  useEffect(() => {
-    saveProfiles(profiles);
-  }, [profiles]);
-
   // 录制前后沿用同一对象，不重复触发分类器重置。
   const realtimeProfile = capture.current?.profile ?? activeProfile;
   useEffect(() => {
@@ -262,7 +259,15 @@ export const App: React.FC = () => {
   };
 
   const handleSaveProfile = (updated: CalibrationProfile) => {
-    setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    const next = profiles.map(p => p.id === updated.id ? updated : p);
+    try {
+      saveProfiles(next);
+    } catch {
+      setErrorBanner('校准档案未保存。请检查可用空间或浏览器存储权限后重试。');
+      return false;
+    }
+    setProfiles(next);
+    return true;
   };
 
   const handleClearCanvas = useCallback(() => {
@@ -413,7 +418,7 @@ export const App: React.FC = () => {
   };
 
   const navItems: Array<{ id: AppTab; label: string; icon: React.ReactNode }> = [
-    { id: 'monitor', label: '实时检测', icon: <Activity className="h-4 w-4" /> },
+    { id: 'monitor', label: '实时检测', icon: <AudioLines className="h-4 w-4" /> },
     { id: 'calibrate', label: '校准与音域', icon: <Sliders className="h-4 w-4" /> },
     { id: 'practice', label: '开声练习', icon: <Music className="h-4 w-4" /> },
     { id: 'archive', label: '存档与复盘', icon: <FolderArchive className="h-4 w-4" /> },
@@ -422,43 +427,20 @@ export const App: React.FC = () => {
   return (
     <div className="min-h-screen bg-bg text-foreground flex flex-col">
       {/* 顶部栏 */}
-      <header className="safe-pt sticky top-0 z-30 border-b border-border/80 bg-bg/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
-          {/* 品牌标识 */}
-          <div className="flex shrink-0 items-center gap-2.5">
-            <img
-              src="./icons/icon-192.svg"
-              alt="VocalScope Logo"
-              className="h-8 w-8 shrink-0 rounded-lg border border-border"
-            />
-            <div className="leading-tight whitespace-nowrap">
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-bold tracking-tight sm:text-base">声域视界</span>
-                <span
-                  data-testid="engine-badge"
-                  className={`hidden whitespace-nowrap rounded-full border px-2 py-0.5 font-mono text-[10px] sm:inline-block ${
-                    engineState === 'swiftf0'
-                      ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
-                      : engineState === 'loading'
-                      ? 'border-sky-400/40 bg-sky-500/15 text-sky-300'
-                      : 'border-amber-400/40 bg-amber-500/15 text-amber-300'
-                  }`}
-                >
-                  {engineState === 'swiftf0'
-                    ? 'SwiftF0 AI'
-                    : engineState === 'loading'
-                    ? '加载模型…'
-                    : 'YIN 降级模式'}
-                </span>
-              </div>
-              <span className="hidden text-[10px] text-muted xl:block">
-                VocalScope · 音高与声区估计
+      <header className="app-header safe-pt sticky top-0 z-30">
+        <div className="app-bar">
+          <div className="app-brand">
+            <img src="./icons/icon-192.svg" alt="" width="40" height="40" />
+            <div>
+              <strong>声域视界</strong>
+              <span data-testid="engine-badge" className="engine" data-state={engineState}>
+                {engineState === 'swiftf0' ? 'SwiftF0 AI' : engineState === 'loading' ? '加载模型…' : 'YIN 降级模式'}
               </span>
             </div>
           </div>
 
           {/* 桌面端导航 Tabs */}
-          <nav className="hidden shrink-0 items-center gap-1 rounded-xl border border-border bg-card p-1 lg:flex">
+          <nav aria-label="主导航" className="app-tabs hidden lg:flex">
             {navItems.map((item) => {
               const active = tab === item.id;
               return (
@@ -466,12 +448,8 @@ export const App: React.FC = () => {
                   key={item.id}
                   type="button"
                   aria-current={active ? 'page' : undefined}
-                  onClick={() => { setTab(item.id); window.scrollTo(0, 0); }}
-                  className={`cursor-pointer flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition lg:px-3 ${
-                    active
-                      ? 'bg-overlay text-foreground shadow-sm border border-border'
-                      : 'text-muted hover:text-foreground'
-                  }`}
+                  onClick={() => { setSavedToast(null); setTab(item.id); window.scrollTo(0, 0); }}
+                  className="app-tab"
                 >
                   {item.icon}
                   <span>{item.label}</span>
@@ -480,19 +458,15 @@ export const App: React.FC = () => {
             })}
           </nav>
 
-          {/* 麦克风与录制主控按钮 */}
-          <div className="flex shrink-0 items-center gap-2">
+          {/* 麦克风与录制主控按钮：非实时检测页且未开麦时主动弱化为浅蓝，把主视觉焦点让给当前页操作 */}
+          <div className="app-controls" data-passive={tab !== 'monitor' && !isListening && !isRecording}>
             <button
               type="button"
               disabled={saving || starting || !!unsaved}
               aria-label={saving ? '正在保存' : isRecording ? '停止并保存录音' : '录制当前练唱'}
               onClick={() => void toggleRecord()}
               title={isRecording ? '停止并保存录音' : '录制当前练唱'}
-              className={`cursor-pointer flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-2 text-xs font-medium transition ${
-                isRecording
-                  ? 'border-red-400/60 bg-red-500/20 text-red-300'
-                  : 'border-border bg-card text-muted hover:text-foreground'
-              }`}
+              className="record-control" data-recording={isRecording}
             >
               {isRecording ? (
                 <>
@@ -504,7 +478,7 @@ export const App: React.FC = () => {
                 </>
               ) : (
                 <>
-                  <Circle className="h-3.5 w-3.5 shrink-0 text-red-400 fill-red-400/70" />
+                  <Circle className="record-dot" />
                   <span>{saving ? '保存中' : '录制'}</span>
                 </>
               )}
@@ -514,11 +488,7 @@ export const App: React.FC = () => {
               type="button"
               disabled={starting || (saving && !isListening)}
               onClick={() => void toggleMic()}
-              className={`cursor-pointer flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition sm:text-sm ${
-                isListening
-                  ? 'bg-red-500/90 text-white hover:bg-red-500'
-                  : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-              }`}
+              className="mic-control" data-active={isListening}
             >
               {isListening ? (
                 <>
@@ -543,7 +513,7 @@ export const App: React.FC = () => {
           <div className="flex items-center justify-between gap-3 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-xs text-sky-200">
             <div className="flex items-center gap-2">
               <RefreshCw className="h-3.5 w-3.5 shrink-0" />
-              <span>检测到新版本 VocalScope，更新后即可体验最新准确度校准与功能。</span>
+              <span>声域视界有新版本可用。</span>
             </div>
             <button
               type="button"
@@ -604,18 +574,19 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* 录音保存成功 Toast */}
-      {savedToast && (
-        <div className="fixed bottom-20 right-4 z-40 flex items-center gap-3 rounded-xl border border-emerald-400/50 bg-overlay/95 px-4 py-2.5 text-xs shadow-xl backdrop-blur-md lg:bottom-5">
-          <span className="text-emerald-300">已保存：{savedToast.title}</span>
+      {/* 录音保存成功 Toast（移动端置顶居中胶囊，不遮压画布坐标轴；进入复盘页自动隐去） */}
+      {savedToast && tab !== 'archive' && (
+        <div role="status" className="saved-toast fixed top-[calc(70px+env(safe-area-inset-top))] left-1/2 z-40 flex -translate-x-1/2 items-center gap-2.5 px-4 py-2 text-xs lg:top-auto lg:left-auto lg:bottom-5 lg:right-5 lg:translate-x-0">
+          <span className="font-medium text-foreground">已保存：{savedToast.title}</span>
           <button
             type="button"
             onClick={() => {
               setOpenArchiveId(savedToast.id);
               setSavedToast(null);
               setTab('archive');
+              window.scrollTo(0, 0);
             }}
-            className="cursor-pointer rounded-lg bg-emerald-500 px-2.5 py-1 font-semibold text-slate-950 hover:bg-emerald-400"
+            className="cursor-pointer rounded-full bg-brand px-3 py-1 font-semibold text-white hover:bg-[#005abd]"
           >
             立即复盘
           </button>
@@ -623,7 +594,7 @@ export const App: React.FC = () => {
             type="button"
             aria-label="关闭提示"
             onClick={() => setSavedToast(null)}
-            className="cursor-pointer text-muted hover:text-foreground"
+            className="cursor-pointer flex h-7 w-7 min-h-0 min-w-0 items-center justify-center rounded-full text-muted hover:bg-overlay hover:text-foreground"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -631,9 +602,9 @@ export const App: React.FC = () => {
       )}
 
       {/* 主内容区 */}
-      <main className="mx-auto w-full max-w-[1600px] flex-1 px-3 py-3 pb-24 sm:px-5 lg:pb-6">
+      <main className="app-main flex-1" data-page={tab}>
         {tab === 'practice' && (
-          <PracticeControls settings={settings} onCeiling={setCeiling}
+          <PracticeControls snapshot={practice} onSnapshot={setPractice} settings={settings} onCeiling={setCeiling}
             gate={captureGate(activeProfile.noiseFloorDb, settings.noiseGateOffsetDb)}
             framesRef={framesRef} ensureMic={ensureMicStarted} isListening={isListening} />
         )}
@@ -695,7 +666,7 @@ export const App: React.FC = () => {
       </main>
 
       {/* 移动端/平板底部导航 */}
-      <nav className="safe-pb fixed bottom-0 left-0 right-0 z-30 border-t border-border/80 bg-bg/95 px-2 pt-1.5 backdrop-blur-md lg:hidden">
+      <nav aria-label="主导航" className="bottom-tabs safe-pb fixed bottom-0 left-0 right-0 z-30 lg:hidden">
         <div className="grid grid-cols-4 gap-1">
           {navItems.map((item) => {
             const active = tab === item.id;
@@ -704,10 +675,8 @@ export const App: React.FC = () => {
                 key={item.id}
                 type="button"
                 aria-current={active ? 'page' : undefined}
-                onClick={() => { setTab(item.id); window.scrollTo(0, 0); }}
-                className={`cursor-pointer flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-medium transition ${
-                  active ? 'bg-overlay text-sky-300' : 'text-muted'
-                }`}
+                onClick={() => { setSavedToast(null); setTab(item.id); window.scrollTo(0, 0); }}
+                className="app-tab"
               >
                 {item.icon}
                 <span>{item.label}</span>

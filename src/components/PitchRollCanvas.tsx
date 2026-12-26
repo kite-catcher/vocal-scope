@@ -5,6 +5,7 @@ import { Crosshair, ZoomIn, ZoomOut, Radio, X } from 'lucide-react';
 import type { CalibrationProfile, PitchFrame } from '../audio/types';
 import { REGISTER_META } from '../audio/types';
 import { isBlackKey, midiToNoteInfo } from '../audio/musicTheory';
+import { BLACK_KEY_WIDTH, PIANO_WIDTH, fitLiveKeyboard, followKeyboard, keyAtPosition, keyBounds, timeGridStep } from './pianoKeys';
 import { pianoSynth } from '../audio/pianoSynth';
 
 interface PitchRollCanvasProps {
@@ -34,10 +35,7 @@ interface PitchRollCanvasProps {
   heightClass?: string;
 }
 
-const PIANO_WIDTH = 56;
 const DEFAULT_TIME_SPAN = 10; // 秒
-const DEFAULT_MIDI_MIN = 40; // E2
-const DEFAULT_MIDI_MAX = 82; // Bb5
 
 export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
   framesRef,
@@ -66,6 +64,8 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
     timeSpanSec: DEFAULT_TIME_SPAN,
     midiMin: Math.max(36, profile.minMidi - 4),
     midiMax: Math.min(92, profile.maxMidi + 4),
+    fitHeight: 0,
+    manualPitch: false,
     activePianoMidi: -1,
     activePianoUntil: 0,
   });
@@ -136,12 +136,8 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
   }, [overviewSignal]);
 
   useEffect(() => {
-    const low = Math.max(36, Math.min(DEFAULT_MIDI_MIN, profile.minMidi - 3));
-    const high = Math.min(94, Math.max(DEFAULT_MIDI_MAX, profile.maxMidi + 3));
-    if (viewRef.current.midiMax - viewRef.current.midiMin < 10) {
-      viewRef.current.midiMin = low;
-      viewRef.current.midiMax = high;
-    }
+    viewRef.current.fitHeight = 0;
+    paint.current();
   }, [profile.minMidi, profile.maxMidi]);
 
   const setFollow = (v: boolean) => {
@@ -159,10 +155,12 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
 
   const handleZoomPitch = (factor: number) => {
     const v = viewRef.current;
+    v.manualPitch = true;
     const center = (v.midiMin + v.midiMax) * 0.5;
-    const span = Math.max(12, Math.min(54, (v.midiMax - v.midiMin) * factor));
-    v.midiMin = Math.max(28, center - span * 0.5);
-    v.midiMax = Math.min(96, center + span * 0.5);
+    const height = canvasRef.current?.clientHeight ?? 360;
+    const span = Math.max(12, Math.min(54, height / 6.5, (v.midiMax - v.midiMin) * factor));
+    v.midiMin = Math.max(28, Math.min(96 - span, center - span * 0.5));
+    v.midiMax = v.midiMin + span;
     paint.current();
   };
 
@@ -223,6 +221,24 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
         // 离线拖动时不强制跳
       }
 
+      if (playheadSec === null && !v.manualPitch && v.fitHeight !== h) {
+        const { min, max } = fitLiveKeyboard(profile.minMidi, profile.maxMidi, h);
+        v.midiMin = min;
+        v.midiMax = max;
+        v.fitHeight = h;
+      }
+      if (isLive && v.followLive) {
+        const last = frames.at(-1);
+        const prev = frames.at(-2);
+        const before = frames.at(-3);
+        if (last?.voiced && prev?.voiced && before?.voiced &&
+            Math.abs(last.midiFloat - prev.midiFloat) < 2 && Math.abs(last.midiFloat - before.midiFloat) < 2) {
+          const nextMin = followKeyboard(v.midiMin, v.midiMax, last.midiFloat);
+          v.midiMax += nextMin - v.midiMin;
+          v.midiMin = nextMin;
+        }
+      }
+
       const tEnd = v.endTimeSec;
       const tStart = tEnd - v.timeSpanSec;
       const mMin = v.midiMin;
@@ -232,8 +248,11 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
       const midiToY = (midi: number) => plotH - ((midi - mMin) / mSpan) * plotH;
       const timeToX = (t: number) => plotX + ((t - tStart) / v.timeSpanSec) * plotW;
 
-      // 1. 画布底色
-      ctx.fillStyle = '#090B14';
+      // 1. 暗夜蓝宝石纵深画布底色（与 Apple Logic Pro 声学视窗质感一致）
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, plotH);
+      bgGrad.addColorStop(0, '#121B2E');
+      bgGrad.addColorStop(1, '#0C1322');
+      ctx.fillStyle = bgGrad;
       ctx.fillRect(plotX, 0, plotW, plotH);
 
       // 2. 换声区半透明提示带
@@ -241,15 +260,15 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
       const passBotY = midiToY(profile.passaggioLowMidi - 0.5);
       if (passBotY > 0 && passTopY < plotH) {
         const grad = ctx.createLinearGradient(0, passTopY, 0, passBotY);
-        grad.addColorStop(0, 'rgba(168, 85, 247, 0.10)');
-        grad.addColorStop(0.5, 'rgba(236, 72, 153, 0.14)');
-        grad.addColorStop(1, 'rgba(245, 158, 11, 0.08)');
+        grad.addColorStop(0, 'rgba(110, 118, 255, 0.12)');
+        grad.addColorStop(0.5, 'rgba(126, 143, 255, 0.18)');
+        grad.addColorStop(1, 'rgba(110, 118, 255, 0.12)');
         ctx.fillStyle = grad;
         ctx.fillRect(plotX, Math.max(0, passTopY), plotW, Math.min(plotH, passBotY) - Math.max(0, passTopY));
 
         ctx.save();
-        ctx.font = '10px "Segoe UI", "Microsoft YaHei", sans-serif';
-        ctx.fillStyle = 'rgba(244, 114, 182, 0.65)';
+        ctx.font = '500 11px system-ui, sans-serif';
+        ctx.fillStyle = '#C7CCFF';
         ctx.textAlign = 'right';
         ctx.fillText(profile.passaggioSource === 'repeated' ? '滑音换声参考区' :
           profile.passaggioSource === 'manual' ? '手动换声参考区' : '原换声参考区', w - 10, Math.max(12, passTopY + 12));
@@ -265,11 +284,11 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
         const yBot = midiToY(m - 0.5);
         const black = isBlackKey(m);
         if (black) {
-          ctx.fillStyle = 'rgba(17, 21, 36, 0.55)';
+          ctx.fillStyle = 'rgba(0, 3, 12, 0.18)';
           ctx.fillRect(plotX, yTop, plotW, yBot - yTop);
         }
         const isC = ((m % 12) + 12) % 12 === 0;
-        ctx.strokeStyle = isC ? 'rgba(99, 102, 241, 0.28)' : 'rgba(35, 43, 71, 0.52)';
+        ctx.strokeStyle = isC ? 'rgba(137, 187, 255, .38)' : 'rgba(147, 169, 204, .16)';
         ctx.lineWidth = isC ? 1.2 : 0.7;
         ctx.beginPath();
         ctx.moveTo(plotX, yBot);
@@ -279,43 +298,53 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
 
       // 4. 个人音域上下边界虚线
       ctx.save();
-      ctx.setLineDash([6, 5]);
+      ctx.setLineDash([4, 5]);
       ctx.lineWidth = 1;
       for (const [m, color, label] of [
-        [profile.maxMidi, 'rgba(56, 189, 248, 0.45)', `上限 ${midiToNoteInfo(profile.maxMidi).noteName}`],
-        [profile.minMidi, 'rgba(245, 158, 11, 0.45)', `下限 ${midiToNoteInfo(profile.minMidi).noteName}`],
+        [profile.maxMidi, '#99CBFF', `上限 ${midiToNoteInfo(profile.maxMidi).noteName}`],
+        [profile.minMidi, '#FFCB87', `下限 ${midiToNoteInfo(profile.minMidi).noteName}`],
       ] as const) {
         const y = midiToY(m);
         if (y > 4 && y < plotH - 4) {
-          ctx.strokeStyle = color;
+          ctx.strokeStyle = color + '80';
           ctx.beginPath();
           ctx.moveTo(plotX, y);
           ctx.lineTo(w, y);
           ctx.stroke();
+          ctx.font = '500 11px system-ui, sans-serif';
+          const tw = ctx.measureText(label).width;
+          const ly = y >= 20 ? y - 18 : y + 4;
+          ctx.fillStyle = 'rgba(19, 26, 40, 0.84)';
+          ctx.beginPath();
+          ctx.roundRect(plotX + 8, ly, tw + 10, 15, 4);
+          ctx.fill();
           ctx.fillStyle = color;
-          ctx.font = '10px monospace';
           ctx.textAlign = 'left';
-          ctx.fillText(label, plotX + 8, y - 4);
+          ctx.textBaseline = 'top';
+          ctx.fillText(label, plotX + 13, ly + 2);
+          ctx.textBaseline = 'alphabetic';
         }
       }
       ctx.restore();
 
       // 5. 时间纵轴网格（自适应刻度）
-      const tickSec = v.timeSpanSec <= 5 ? 0.5 : v.timeSpanSec <= 16 ? 1 : v.timeSpanSec <= 30 ? 2 : 5;
+      const tickSec = timeGridStep(v.timeSpanSec, plotW);
       const firstTick = Math.ceil(tStart / tickSec) * tickSec;
-      ctx.font = '10px monospace';
+      ctx.font = '500 11px system-ui, sans-serif';
       ctx.textAlign = 'center';
       for (let t = firstTick; t <= tEnd; t += tickSec) {
         if (t < 0) continue;
         const x = timeToX(t);
-        ctx.strokeStyle = 'rgba(35, 43, 71, 0.65)';
+        ctx.strokeStyle = 'rgba(153, 173, 210, .21)';
         ctx.lineWidth = 0.8;
         ctx.beginPath();
         ctx.moveTo(x, 0);
         ctx.lineTo(x, plotH);
         ctx.stroke();
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.62)';
-        ctx.fillText(`${t.toFixed(tickSec < 1 ? 1 : 0)}s`, x, plotH - 6);
+        if (x > plotX + 20 && x < w - 20) {
+          ctx.fillStyle = '#C3CFE2';
+          ctx.fillText(`${t.toFixed(tickSec < 1 ? 1 : 0)}s`, x, plotH - 9);
+        }
       }
 
       // 6. AB 循环区高亮
@@ -371,8 +400,8 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
             const px = timeToX(prev.timeSec);
             const py = midiToY(prev.midiFloat);
             // 柔光外晕
-            ctx.strokeStyle = color + '44';
-            ctx.lineWidth = 7;
+            ctx.strokeStyle = color + '28';
+            ctx.lineWidth = 6;
             ctx.beginPath();
             ctx.moveTo(px, py);
             ctx.lineTo(x, y);
@@ -445,86 +474,102 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
         }
       }
 
-      // 10. 左侧钢琴键盘纵轴
-      ctx.fillStyle = '#111524';
+      // 10. 钢琴纵轴，先画完整白键，再覆盖黑键。两列标签错开以保留可读高度。
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, PIANO_WIDTH, plotH);
+      ctx.clip();
+      ctx.fillStyle = '#F6F8FC';
       ctx.fillRect(0, 0, PIANO_WIDTH, plotH);
+      const now = performance.now();
+      const pressedMidi = v.activePianoUntil > now ? v.activePianoMidi : -1;
+      const latest = playheadSec === null ? frames.at(-1) : frameAt(frames, playheadSec);
+      const currentMidi = (isLive || playheadSec !== null) && latest?.voiced ? Math.round(latest.midiFloat) : -1;
+      const keyShade = ctx.createLinearGradient(0, 0, BLACK_KEY_WIDTH, 0);
+      keyShade.addColorStop(0, '#141923');
+      keyShade.addColorStop(.9, '#252D3C');
+      keyShade.addColorStop(1, '#10131A');
+      ctx.textBaseline = 'middle';
 
-      const nowMs = performance.now();
-      const latestMidiRounded =
-        isLive && frames.length > 0 && frames[frames.length - 1].voiced
-          ? Math.round(frames[frames.length - 1].midiFloat)
-          : -1;
-      const pressedMidi = v.activePianoUntil > nowMs ? v.activePianoMidi : -1;
+      for (const black of [false, true]) {
+        // 升号常由系统回退字体绘制，留出字距避免小号数字与升号粘连。
+        ctx.letterSpacing = black ? '0.7px' : '0px';
+        // 两端的白键始终要延伸到相邻黑键下面。
+        for (let m = startMidi - 1; m <= endMidi + 1; m++) {
+          if (isBlackKey(m) !== black) continue;
+          const bounds = keyBounds(m, rowH);
+          const top = midiToY(bounds.upper);
+          const bottom = midiToY(bounds.lower);
+          if (bottom <= 0 || top >= plotH) continue;
+          const keyH = bottom - top;
+          const isC = m % 12 === 0;
+          const isLit = m === pressedMidi || m === currentMidi;
+          if (black) {
+            ctx.fillStyle = isLit ? '#0066D6' : keyShade;
+            ctx.beginPath();
+            ctx.roundRect(-3, top, BLACK_KEY_WIDTH + 3, keyH, 3);
+            ctx.fill();
+            // 黑键顶部柔和反光倒角，增强物理琴键质感
+            if (!isLit && keyH > 8) {
+              ctx.fillStyle = 'rgba(255,255,255,0.11)';
+              ctx.fillRect(0, top + 1, BLACK_KEY_WIDTH - 2, 1.2);
+            }
+          } else {
+            ctx.fillStyle = isLit ? '#0066D6' : isC ? '#E4F0FF' : '#FAFBFD';
+            ctx.fillRect(0, top, PIANO_WIDTH, keyH);
+            ctx.fillStyle = '#D5DBE6';
+            ctx.fillRect(0, Math.round(bottom) - 1, PIANO_WIDTH, 1);
+          }
 
-      for (let m = startMidi; m <= endMidi; m++) {
-        const yTop = midiToY(m + 0.5);
-        const yBot = midiToY(m - 0.5);
-        const keyH = Math.max(1, yBot - yTop);
-        const black = isBlackKey(m);
-        const isLit = m === latestMidiRounded || m === pressedMidi;
-
-        if (isLit) {
-          ctx.fillStyle =
-            m === pressedMidi
-              ? '#22C55E'
-              : frames.length > 0
-              ? REGISTER_META[frames[frames.length - 1].register.register].color
-              : '#38BDF8';
-        } else {
-          ctx.fillStyle = black ? '#1E243B' : '#CBD5E1';
-        }
-
-        const keyW = black ? PIANO_WIDTH * 0.66 : PIANO_WIDTH - 1;
-        ctx.fillRect(0, yTop + 0.5, keyW, Math.max(1, keyH - 1));
-        if (!black) {
-          ctx.strokeStyle = '#334155';
-          ctx.lineWidth = 0.6;
-          ctx.strokeRect(0, yTop + 0.5, keyW, Math.max(1, keyH - 1));
-        }
-
-        const info = midiToNoteInfo(m, keyRoot, useSolfege);
-        const isC = ((m % 12) + 12) % 12 === 0;
-        const showLabel =
-          !black && (rowH >= 13 || isC || isLit || (useSolfege && m % 2 === 0));
-        if (showLabel) {
-          ctx.fillStyle = isLit ? '#090B14' : isC ? '#0F172A' : '#334155';
-          ctx.font = isC || isLit ? 'bold 10px monospace' : '9px monospace';
-          ctx.textAlign = 'right';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(info.displayLabel, PIANO_WIDTH - 4, (yTop + yBot) * 0.5);
+          const visibleH = Math.min(plotH, bottom) - Math.max(0, top);
+          if (visibleH < 8) continue;
+          const center = Math.max(0, top) + visibleH / 2;
+          const fontSize = Math.min(13, Math.max(8, Math.floor(visibleH - 1)));
+          const info = midiToNoteInfo(m, keyRoot, useSolfege);
+          const label = info.displayLabel.replace('#', '♯');
+          ctx.fillStyle = isLit || black ? '#FFFFFF' : isC ? '#004EAD' : '#283446';
+          ctx.font = `${isC || isLit ? 700 : black ? 550 : 500} ${fontSize}px "Segoe UI", system-ui, sans-serif`;
+          ctx.textAlign = black ? 'center' : 'right';
+          ctx.fillText(label, black ? BLACK_KEY_WIDTH / 2 : PIANO_WIDTH - 7, Math.round(center), black ? 30 : 17);
         }
       }
+      ctx.restore();
 
-      // 钢琴栏右分隔线
-      ctx.strokeStyle = '#232B47';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(PIANO_WIDTH, 0);
-      ctx.lineTo(PIANO_WIDTH, plotH);
-      ctx.stroke();
+      // 键盘右侧细腻边线 + 投射至深色视窗的柔和立体阴影
+      ctx.fillStyle = '#C4CBD8';
+      ctx.fillRect(PIANO_WIDTH - 1, 0, 1, plotH);
+      const keyShadow = ctx.createLinearGradient(PIANO_WIDTH, 0, PIANO_WIDTH + 8, 0);
+      keyShadow.addColorStop(0, 'rgba(0, 0, 0, 0.34)');
+      keyShadow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = keyShadow;
+      ctx.fillRect(PIANO_WIDTH, 0, 8, plotH);
 
-      // 11. 右下角迷你实时谐波谱（H1–H8）示波器
-      const latest = playheadSec === null ? frames.at(-1) : frameAt(frames, playheadSec);
-      if (showHarmonics && latest && w > 320 && h > 180) {
-        const cardW = 166;
+      // 11. 迷你实时谐波谱（H1–H8）：离线小屏避免遮压音高曲线，仅宽屏或实时模式下叠加
+      const allowHarmonics = showHarmonics && latest && h > 180 && (isLive ? w > 340 : w >= 480);
+      if (allowHarmonics) {
+        const cardW = 172;
         const cardH = 78;
         const cx = w - cardW - 12;
         const cy = h - cardH - 22;
 
-        ctx.fillStyle = 'rgba(17, 21, 36, 0.86)';
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+        ctx.fillStyle = 'rgba(20, 28, 43, .92)';
+        ctx.strokeStyle = 'rgba(180, 201, 240, .28)';
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.roundRect(cx, cy, cardW, cardH, 8);
+        ctx.roundRect(cx, cy, cardW, cardH, 10);
         ctx.fill();
         ctx.stroke();
 
-        ctx.fillStyle = '#94A3B8';
+        ctx.fillStyle = '#DBE4F0';
         ctx.font = '10px "Segoe UI", "Microsoft YaHei", sans-serif';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
         ctx.fillText(
-          latest.voiced ? `谐波谱 H1–H8 · H1-H2: ${latest.acoustics.h1h2Db.toFixed(1)} dB` : '谐波谱 H1–H8（等待发声）',
+          latest.voiced
+            ? `谐波谱 H1–H8 · H1-H2: ${latest.acoustics.h1h2Db.toFixed(1)} dB`
+            : isLive
+            ? '谐波谱 H1–H8（等待发声）'
+            : '谐波谱 H1–H8（当前帧无声）',
           cx + 8,
           cy + 6
         );
@@ -541,12 +586,12 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
           const bh = norm * 38;
           const bx = cx + 10 + i * stepW;
           const by = cy + cardH - 16 - bh;
-          ctx.fillStyle = i === 0 ? '#38BDF8' : i === 1 ? '#F59E0B' : '#A855F7';
+          ctx.fillStyle = i === 0 ? '#B2DEFF' : '#68AFFF';
           ctx.beginPath();
           ctx.roundRect(bx, by, barW, bh, 2);
           ctx.fill();
 
-          ctx.fillStyle = '#64748B';
+          ctx.fillStyle = '#B9C7D9';
           ctx.font = '9px monospace';
           ctx.textAlign = 'center';
           ctx.fillText(`H${i + 1}`, bx + barW * 0.5, cy + cardH - 13);
@@ -567,9 +612,10 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
     };
   }, [framesRef, isLive, profile, keyRoot, useSolfege, showHarmonics]);
 
-  const pickPianoNote = (localY: number, height: number) => {
+  const pickPianoNote = (localX: number, localY: number, height: number) => {
     const v = viewRef.current;
-    const midi = Math.round(v.midiMin + ((height - localY) / Math.max(1, height)) * (v.midiMax - v.midiMin));
+    const rowHeight = Math.max(1, height) / (v.midiMax - v.midiMin);
+    const midi = keyAtPosition(localX, v.midiMax - localY / rowHeight, rowHeight);
     const safeMidi = Math.max(28, Math.min(96, midi));
     v.activePianoMidi = safeMidi;
     v.activePianoUntil = performance.now() + 450;
@@ -612,8 +658,8 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
     const lx = e.clientX - rect.left;
     const ly = e.clientY - rect.top;
 
-    if (lx <= PIANO_WIDTH) {
-      pickPianoNote(ly, rect.height);
+    if (lx < PIANO_WIDTH) {
+      pickPianoNote(lx, ly, rect.height);
       return;
     }
 
@@ -678,7 +724,8 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
 
     const midiSpan = ds.startMidiMax - ds.startMidiMin;
     const dm = (dy / Math.max(1, rect.height)) * midiSpan;
-    const nextMin = Math.max(26, Math.min(82, ds.startMidiMin + dm));
+    const nextMin = Math.max(28, Math.min(96 - midiSpan, ds.startMidiMin + dm));
+    if (Math.abs(dy) > 5) viewRef.current.manualPitch = true;
     viewRef.current.midiMin = nextMin;
     viewRef.current.midiMax = nextMin + midiSpan;
     paint.current();
@@ -716,9 +763,9 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
   };
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-border bg-bg">
-      <div className="roll-tools flex items-center justify-end gap-1 bg-card p-1">
-        <span className="mr-auto hidden pl-3 text-xs text-muted lg:block">琴键试听 · 拖拽回看 · 点击曲线查看数据</span>
+    <div className="roll-shell">
+      <div className="roll-tools flex items-center justify-end gap-1">
+        <span className="mr-auto hidden pl-1 text-xs text-muted lg:block">点按琴键试听 · 拖动回看 · 点选曲线查看详情</span>
         <button
           type="button"
           onClick={() => handleZoomTime(0.8)}
@@ -760,7 +807,7 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
             type="button"
             onClick={applyOverview}
             title="一键总览整曲"
-            className="cursor-pointer rounded-lg px-2 py-1 text-xs font-medium text-sky-300 transition hover:bg-overlay"
+            className="cursor-pointer rounded-lg px-2 py-1 text-xs font-medium text-[#0064d8] transition hover:bg-overlay"
           >
             全曲
           </button>
@@ -768,21 +815,23 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
         <button
           type="button"
           onClick={() => setFollow(true)}
-          title="追随实时"
+          aria-pressed={followLiveUI}
+          title={playheadSec === null ? '追随实时' : '跟随播放头'}
           className={`cursor-pointer flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition ${
             followLiveUI
-              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+              ? 'bg-[#007aff]/10 text-[#005abc]'
               : 'text-muted hover:bg-overlay hover:text-foreground'
           }`}
         >
           {isLive ? <Radio className="h-3.5 w-3.5" /> : <Crosshair className="h-3.5 w-3.5" />}
-          <span>{followLiveUI ? '追随中' : '回实时'}</span>
+          <span>{followLiveUI ? '跟随中' : playheadSec === null ? '回实时' : '跟随'}</span>
         </button>
       </div>
 
-      <div ref={containerRef} className={`relative w-full ${heightClass} overflow-hidden select-none touch-none`}>
+      <div ref={containerRef} className={`roll-stage relative w-full ${heightClass} select-none touch-none`}>
         <canvas
           ref={canvasRef}
+          aria-label="音高曲线，点左侧黑白键试听，拖拽查看音高或点击曲线查看帧详情"
           className="block h-full w-full cursor-crosshair"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -793,7 +842,7 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
 
       {/* 选中帧浮窗 */}
       {selectedFrame && (
-        <div className="pointer-events-auto absolute bottom-3 left-[66px] z-10 w-64 rounded-xl border border-border bg-overlay/95 p-3 shadow-xl backdrop-blur-md">
+        <div className="pointer-events-auto absolute bottom-3 left-[66px] z-10 w-64 max-w-[calc(100%-74px)] rounded-xl border border-border bg-overlay/95 p-3 shadow-xl backdrop-blur-md">
           <div className="mb-1.5 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span

@@ -34,11 +34,7 @@ export function loadProfiles(): CalibrationProfile[] {
 }
 
 export function saveProfiles(profiles: CalibrationProfile[]): void {
-  try {
-    localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles));
-  } catch {
-    // 忽略配额限制
-  }
+  localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles));
 }
 
 export function loadSettings(): UserSettings {

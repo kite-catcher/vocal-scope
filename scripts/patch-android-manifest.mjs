@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -40,16 +41,26 @@ if (existing && Number(existing[1]) < code && /versionName\s+"[\d.]+"/.test(grad
     .replace(/versionName\s+"[\d.]+"/, 'versionName "' + version + '"'), 'utf8');
 }
 
-// Android 15 的系统栏透明，使用与 WebView 一致的深色底和浅色图标。
+// Android 15 的系统栏透明，使用与 WebView 一致的浅色底和深色图标。
 const stylesPath = path.join(rootDir, 'android', 'app', 'src', 'main', 'res', 'values', 'styles.xml');
 const styles = fs.readFileSync(stylesPath, 'utf8');
 const marker = '<item name="android:background">@null</item>';
-if (styles.includes(marker) && !styles.includes('android:windowLightStatusBar')) {
-  fs.writeFileSync(stylesPath, styles.replace(marker, marker + `
-        <item name="android:windowBackground">#0D1420</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>`), 'utf8');
+if (styles.includes(marker)) {
+  const theme = [
+    ['windowBackground', '#F5F5F7'],
+    ['windowLightStatusBar', 'true'],
+    ['windowLightNavigationBar', 'true'],
+  ];
+  let next = styles;
+  for (const [key, value] of theme) {
+    const pattern = new RegExp('<item name="android:' + key + '">[^<]*</item>');
+    const xml = '<item name="android:' + key + '">' + value + '</item>';
+    next = pattern.test(next) ? next.replace(pattern, xml) : next.replace(marker, marker + '\n        ' + xml);
+  }
+  if (next !== styles) fs.writeFileSync(stylesPath, next, 'utf8');
 }
+
+execFileSync(process.execPath, [path.join(__dirname, 'generate-icons.mjs'), '--android']);
 
 // 保留 Capacitor 的 BridgeWebChromeClient，由它处理录音权限和音频文件选择。
 
