@@ -300,7 +300,22 @@ export async function loadAudio(audioId: string): Promise<Blob> {
   return audio;
 }
 
-export async function saveRecording(rec: RecordingDetail): Promise<void> {
+// 恢复先在事务外读取、校验文件，再一次性提交。串行化整个操作，避免预检后被删除或替换。
+let writeTail = Promise.resolve();
+function serialized<Args extends unknown[], Result>(operation: (...args: Args) => Promise<Result>) {
+  return (...args: Args): Promise<Result> => {
+    const perform = () => operation(...args);
+    const result = writeTail.then(async () => {
+      if (navigator.locks) return await navigator.locks.request('vocalscope-recording-writer', perform);
+      return await perform();
+    });
+    // 调用方接收原始错误，仅将队尾复位，下一次写入仍能运行。
+    writeTail = result.then(() => undefined, () => undefined);
+    return result;
+  };
+}
+
+export const saveRecording = serialized(async (rec: RecordingDetail) => {
   await writeAll(async tx => {
     const meta = tx.objectStore('recordings_meta');
     const existing = await meta.get(rec.id);
@@ -321,15 +336,14 @@ export async function saveRecording(rec: RecordingDetail): Promise<void> {
       audioBytes = fresh.size;
     }
     const part = splitRecording(rec, audioId, audioBytes);
-    await Promise.all([
-      meta.put(part.meta),
-      tx.objectStore('recordings_frames').put(part.curve, rec.id),
-      fresh && audioId ? tx.objectStore('recordings_audio').add(fresh, audioId) : undefined,
-    ]);
+    // 每次发起请求后立即接住它的结果。后续调用同步抛错时，回滚不会留下悬空的 Promise。
+    if (fresh && audioId) await tx.objectStore('recordings_audio').add(fresh, audioId);
+    await meta.put(part.meta);
+    await tx.objectStore('recordings_frames').put(part.curve, rec.id);
   });
-}
+});
 
-export async function updateRecordingNote(id: string, note: string): Promise<void> {
+export const updateRecordingNote = serialized(async (id: string, note: string) => {
   const db = await getDb();
   const tx = db.transaction('recordings_meta', 'readwrite', {durability: 'strict'});
   await Promise.all([
@@ -339,9 +353,9 @@ export async function updateRecordingNote(id: string, note: string): Promise<voi
     }),
     tx.done,
   ]);
-}
+});
 
-export async function deleteRecording(id: string): Promise<void> {
+export const deleteRecording = serialized(async (id: string) => {
   await writeAll(async tx => {
     const meta = tx.objectStore('recordings_meta');
     const item = await meta.get(id);
@@ -353,10 +367,11 @@ export async function deleteRecording(id: string): Promise<void> {
       await tx.objectStore('recordings_audio').delete(item.audioId);
     }
   });
-}
+});
 
-export async function getRecordingStorage() {
-  const recordings = await listRecordings();
+export type RecordingStorage = Awaited<ReturnType<typeof getRecordingStorage>>;
+export async function getRecordingStorage(list?: readonly RecordingMeta[]) {
+  const recordings = list ?? await listRecordings();
   const audio = new Map<string, number>();
   let frameCount = 0, frameBytes = 0;
   for (const rec of recordings) {
@@ -400,7 +415,7 @@ export async function createRecordingBackup(): Promise<Blob> {
   return encodeBackup(snapshot);
 }
 
-export async function restoreRecordingBackup(file: Blob) {
+export const restoreRecordingBackup = serialized(async (file: Blob) => {
   const snapshot = await decodeBackup(file);
   const db = await getDb();
   // 导入旧备份时数据库中可能仍有共享原声。先逐字节核验，避免把不同来源的音频错误关联。
@@ -437,7 +452,7 @@ export async function restoreRecordingBackup(file: Blob) {
     }
     return { restored, skipped };
   });
-}
+});
 
 export async function exportRecordingBackup(): Promise<boolean> {
   const backup = await createRecordingBackup();

@@ -52,6 +52,10 @@ async function smoke(context) {
 
   // Observe note labels drawn by the real renderer, including redraws after switching takes.
   await page.addInitScript(() => {
+    window.observerCount = 0;
+    window.ResizeObserver = class extends ResizeObserver {
+      constructor(fn) { super(fn); window.observerCount++; }
+    };
     const proto = CanvasRenderingContext2D.prototype;
     const fill = proto.fillText, clear = proto.clearRect;
     proto.clearRect = function (...a) {
@@ -68,7 +72,11 @@ async function smoke(context) {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const widths = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
     assert.ok(widths[0] <= widths[1], label + ' width ' + widths);
-    if (process.env.VS_SCREEN_DIR) await page.screenshot({path: process.env.VS_SCREEN_DIR + '/' + label + '.png'});
+    if (process.env.VS_SCREEN_DIR) {
+      await page.evaluate(() => Promise.all(document.getAnimations()
+        .filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => undefined))));
+      await page.screenshot({path: process.env.VS_SCREEN_DIR + '/' + label + '.png'});
+    }
   }
   async function download(label, extension) {
     const event = page.waitForEvent('download');
@@ -79,7 +87,7 @@ async function smoke(context) {
   }
   async function review(name, freq) {
     if (freq) {
-      await page.locator('input[type=file]').setInputFiles({
+      await page.locator('input[accept*="audio"]').setInputFiles({
         name: name + '.wav', mimeType: 'audio/wav', buffer: tone(freq)
       });
     } else {
@@ -145,7 +153,14 @@ async function smoke(context) {
     await review('high-test');
     await review('low-test');
     await button('实时检测').click();
-    await layout('monitor-' + width);
+    for (const height of (width === 360 ? [688, 800] : [844])) {
+      await page.setViewportSize({width, height});
+      await layout(height === 688 ? 'monitor-compact' : 'monitor-' + width);
+      const chart = await page.locator('.roll-stage').boundingBox();
+      const nav = await page.locator('.bottom-tabs').boundingBox();
+      assert.ok(chart.height >= 190 && chart.y + chart.height <= nav.y,
+        '底栏覆盖音高曲线 ' + [width,height,chart.y + chart.height,nav.y]);
+    }
     for (const name of ['重置音域', '专业模式']) assert.ok((await button(name).boundingBox()).height >= 44);
     await button('专业模式').click();
     await layout('professional-' + width);
@@ -165,6 +180,14 @@ async function smoke(context) {
   // Reanalyzing should create a new record without changing the original.
   await page.getByRole('heading', {name: 'offline-test', exact: true}).locator('..').locator('..')
     .getByRole('button', {name: '逐帧复盘'}).click();
+  await button('重解析并另存').waitFor();
+  const slider = page.getByLabel('复盘判定倾向微调');
+  const initialObservers = await page.evaluate(() => window.observerCount);
+  for (const value of ['7', '-12', '0']) {
+    await slider.fill(value);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
+  assert.equal(await page.evaluate(() => window.observerCount), initialObservers, 'tuning recreated resize observers');
   await button('重解析并另存').click();
   await page.getByRole('heading', {name: 'offline-test · 重解析', exact: true}).waitFor();
   await page.waitForFunction(() => document.querySelector('audio')?.readyState === 4);
@@ -173,15 +196,97 @@ async function smoke(context) {
   for (const name of ['offline-test', 'offline-test · 重解析']) {
     await page.getByRole('heading', {name, exact: true}).waitFor();
   }
+  const storage = page.getByRole('region', {name:'本机存储'});
+  assert.match(await storage.innerText(), /原声 4 份/);
+  await layout('storage-360');
+  const entry = page.getByRole('heading', {name:'offline-test', exact:true}).locator('..').locator('..').locator('..');
+  await entry.getByText(/离线 SwiftF0 AI 分析/).click();
+  await entry.getByRole('textbox').fill('离线备份测试');
+  await button('保存备注').click();
+  await entry.getByText('离线备份测试').waitFor();
+  const snapshot = await download('导出备份', '.vsbackup');
+  const restore = async (buffer, cancel = false) => {
+    page.once('dialog', dialog => cancel ? dialog.dismiss() : dialog.accept());
+    await page.getByLabel('选择录音备份').setInputFiles({
+      name: 'archive.vsbackup', mimeType: 'application/octet-stream', buffer,
+    });
+  };
+  page.once('dialog', dialog => dialog.accept());
+  await entry.getByRole('button', {name: '删除'}).click();
+  await entry.waitFor({state:'detached'});
+  assert.match(await storage.innerText(), /原声 4 份/);
+  await restore(snapshot, true);
+  assert.equal(await entry.count(), 0);
+  await restore(snapshot.subarray(0, -1));
+  await page.getByText(/备份校验失败/).waitFor();
+  assert.equal(await entry.count(), 0);
+  await button('关闭提示').click();
+  await restore(snapshot);
+  await storage.getByText('已恢复 1 条，跳过 4 条已有记录。').waitFor();
+  await entry.getByText('离线备份测试').waitFor();
+  await restore(snapshot);
+  await storage.getByText('已恢复 0 条，跳过 5 条已有记录。').waitFor();
+  await page.reload();
+  await button('存档与复盘').click();
+  await entry.getByText('离线备份测试').waitFor();
+  await entry.getByRole('button', {name: '逐帧复盘'}).click();
+  await page.waitForFunction(() => document.querySelector('audio')?.readyState === 4);
+  assert.ok((await download('导出 WAV', '.wav')).equals(tone(659.255)));
+  await button('返回列表').click();
+  await page.setViewportSize({width:1440, height:900});
+  await layout('storage-PC');
+  console.log('PASS: stable observers, shared audio, notes, backup, cancel, damaged file, merge and offline recovery');
+  // 模拟原声首次写库失败，保留下载、关页拦截与重试三条路径。
+  await context.setOffline(false);
+  await page.evaluate(() => {
+    navigator.storage.estimate = async () => ({usage: 90 * 1024 * 1024, quota: 100 * 1024 * 1024});
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (...args) {
+      if (this.name === 'recordings_audio') {
+        IDBObjectStore.prototype.add = add;
+        throw new DOMException('测试存储空间不足', 'QuotaExceededError');
+      }
+      return add.apply(this, args);
+    };
+  });
+  await button('实时检测').click();
+  await button('录制当前练唱').click();
+  await button('停止并保存录音').getByText('00:01').waitFor();
+  await button('停止并保存录音').click();
+  await page.getByText(/原声仅临时保留/).waitFor();
+  assert.equal(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', {cancelable:true}))), false);
+  const rescued = await download('导出 WAV', '.wav');
+  assert.equal(rescued.readUInt32LE(40), rescued.length - 44);
+  await button('重新保存').click();
+  await page.getByText(/已保存：练唱录音/).waitFor();
+  await button('停止检测').click();
+  await button('存档与复盘').click();
+  await storage.getByText(/可用空间不足/).waitFor();
+  assert.match(await storage.innerText(), /原声 5 份/);
+  await button('逐帧复盘').click();
+  await page.waitForFunction(() => document.querySelector('audio')?.readyState === 4);
+  await button('播放录音').click();
+  await page.waitForFunction(() => document.querySelector('audio')?.ended);
+  const retried = await page.locator('audio').evaluate(el => ({
+    src: el.src, seconds: el.duration, end: el.currentTime, error: el.error?.code
+  }));
+  assert.equal(retried.error, undefined);
+  assert.equal(retried.end, retried.seconds);
+  assert.ok(Math.abs(retried.end - (rescued.length - 44) / rescued.readUInt32LE(28)) < .001);
+  assert.ok((await download('导出 WAV', '.wav')).equals(rescued));
+  assert.equal(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', {cancelable:true}))), true);
+  console.log('PASS: low space warning, raw WAV rescue, unload protection and retry');
   for (const req of canceledMedia) {
-    assert.equal(req.url(), played.src);
+    const media = req.url() === played.src ? played : retried;
+    const bytes = media === played ? wav.length : rescued.length;
+    assert.equal(req.url(), media.src);
     const tail = completedMedia.find(r => r.url() === req.url() && /^bytes=[1-9]\d*-$/.test(r.headers().range));
     assert.ok(tail, 'No resumed local WAV range');
     const res = await tail.response();
     assert.equal(res.status(), 206);
     const offset = Number(tail.headers().range.slice(6, -1));
-    assert.equal(res.headers()['content-range'], 'bytes ' + offset + '-' + (wav.length - 1) + '/' + wav.length);
-    console.log('Local WAV resumed at byte', offset, 'and played to end', played.end);
+    assert.equal(res.headers()['content-range'], 'bytes ' + offset + '-' + (bytes - 1) + '/' + bytes);
+    console.log('Local WAV resumed at byte', offset, 'and played to end', media.end);
   }
   assert.deepEqual(errors, []);
   console.log('PASS: live save/playback, desktop/mobile, CSV/WAV, offline reload + import');

@@ -15,12 +15,13 @@ const chunkBytes = 4 * 1024 * 1024;
 const checksumBytes = 32;
 const maxIndexBytes = 32 * 1024 * 1024;
 
-async function checksum(file: Blob) {
+async function checksum(file: Blob, detached?: Blob[]) {
   if (!crypto.subtle) throw new Error('请在本机应用、localhost 或 HTTPS 页面上使用录音备份。');
   // 只读取一块。对各块 SHA-256 的顺序拼接再做校验，不把所有 WAV 转为字符串。
   const hashes = new Uint8Array(checksumBytes * Math.ceil(file.size / chunkBytes));
   for (let pos = 0; pos < file.size; pos += chunkBytes) {
     const block = await file.slice(pos, pos + chunkBytes).arrayBuffer();
+    detached?.push(new Blob([block]));
     const hash = await crypto.subtle.digest('SHA-256', block);
     hashes.set(new Uint8Array(hash), (pos / chunkBytes) * checksumBytes);
   }
@@ -116,17 +117,21 @@ export async function decodeBackup(file: Blob): Promise<Snapshot> {
   const indexSize = new DataView(await file.slice(magic.length, headerSize).arrayBuffer()).getUint32(0);
   if (indexSize > maxIndexBytes || headerSize + indexSize > payload.size) throw new Error('备份目录损坏');
   const trailer = new Uint8Array(await file.slice(-checksumBytes).arrayBuffer());
-  if (!(await checksum(payload)).every((v, i) => v === trailer[i])) {
+  // Android SAF 返回的 File 切片能读取，但部分 WebView 将其直接写库会报 InvalidBlob。
+  // 校验时逐块保留独立字节，避免引用外部文件。仅用 new Blob([外部切片]) 仍会共享底层句柄。
+  const detached: Blob[] | undefined = file instanceof File ? [] : undefined;
+  if (!(await checksum(payload, detached)).every((v, i) => v === trailer[i])) {
     throw new Error('备份校验失败，请选择完整且未改动的备份文件');
   }
+  const contents = detached ? new Blob(detached) : payload;
   let offset = headerSize + indexSize;
-  const manifest = await json(file.slice(headerSize, offset));
+  const manifest = await json(contents.slice(headerSize, offset));
   if (!object(manifest) || !Array.isArray(manifest.records) || !manifest.records.length || !Array.isArray(manifest.audio)) {
     throw new Error('备份目录不完整');
   }
   const read = (size: number, mime: string) => {
     if (offset + size > payload.size) throw new Error('备份内容已截断');
-    const chunk = file.slice(offset, offset + size, mime);
+    const chunk = contents.slice(offset, offset + size, mime);
     offset += size;
     return chunk;
   };

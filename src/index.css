@@ -332,6 +332,16 @@ button.text-slate-950.rounded-full { border-radius:99px }
   .pro-select { font-size:13px; width:min(204px,60%) }
   .pro-select-compact { width:auto; padding:0 25px 0 8px }
   .pro-seg button { min-width:64px; padding:0 8px; font-size:12.5px }
+  /* 简洁模式给底部导航和系统安全区留出空间。短屏仍可滚动，键名不会被无限压缩。 */
+  .monitor:not(:has(.pro-settings)) {
+    display:grid;
+    grid-template-rows:auto auto auto minmax(255px,1fr);
+    height:clamp(530px,calc(100dvh - 154px - env(safe-area-inset-top) - env(safe-area-inset-bottom)),900px);
+  }
+  .monitor:not(:has(.pro-settings)) > .grid { grid-template-rows:minmax(0,1fr) }
+  .monitor:not(:has(.pro-settings)) > .grid > div { min-height:0 }
+  .monitor:not(:has(.pro-settings)) .roll-shell { display:flex; flex-direction:column; height:100% }
+  .monitor:not(:has(.pro-settings)) .roll-stage { flex:1; height:auto; min-height:190px }
   .roll-shell { border-radius:19px; padding:0 8px 8px }
   .roll-stage { border-radius:13px }
   .roll-tools { justify-content:space-between; padding:5px 2px; gap:0 }
@@ -344,6 +354,10 @@ button.text-slate-950.rounded-full { border-radius:99px }
   .meter { gap:8px 0; padding:10px 0; margin-bottom:0 }
   .monitor-title { margin-bottom:4px }
   .app-main { padding-top:6px }
+}
+@media(max-width:540px) and (max-height:740px) {
+  .meter { padding:2px 0; gap:0 }
+  .meter>div { padding-block:7px }
 }
 @media(max-width:380px) {
   .app-controls button { padding:0 10px }

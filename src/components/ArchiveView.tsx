@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Upload,
   Play,
@@ -19,7 +19,6 @@ import {
 } from 'lucide-react';
 import type {
   CalibrationProfile,
-  PitchFrame,
   PracticeRecording,
   UserSettings,
   VocalRegister,
@@ -31,16 +30,19 @@ import { vocalAudioEngine } from '../audio/audioEngine';
 import { ensureV2Acoustics, reclassifyFrames, registerLabel } from '../audio/dsp/registerClassifier';
 import {
   analyzeRecordingReport,
-  deleteRecording,
+  deleteRecording, loadAudio, loadRecording, updateRecordingNote,
+  type RecordingMeta, type RecordingDetail,
   saveRecording,
   summarizeFrames,
 } from '../storage/recordingStore';
 import { PitchRollCanvas } from './PitchRollCanvas';
 
-interface ArchiveViewProps {
-  recordings: PracticeRecording[];
+import { StoragePanel, type StoragePanelProps } from './StoragePanel';
+
+interface ArchiveViewProps extends StoragePanelProps {
+  recordings: RecordingMeta[];
   exporting: boolean;
-  onExport: (rec: PracticeRecording, format: 'csv' | 'wav') => Promise<void>;
+  onExport: (rec: PracticeRecording | RecordingMeta, format: 'csv' | 'wav') => Promise<void>;
   onRefresh: () => Promise<void>;
   profiles: CalibrationProfile[];
   profile: CalibrationProfile;
@@ -54,7 +56,7 @@ interface ArchiveViewProps {
 const REG_ORDER: VocalRegister[] = ['chest', 'strong_mix', 'light_mix', 'falsetto', 'breathy'];
 
 export const ArchiveView: React.FC<ArchiveViewProps> = ({
-  recordings,
+  recordings, storage, backupBlocked, fileResult, onBackup, onRestore,
   exporting,
   onExport,
   onRefresh,
@@ -71,7 +73,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
   const [useCurrentProfile, setUseCurrentProfile] = useState(false);
   const [enhance, setEnhance] = useState(false);
   const [reanalyzing, setReanalyzing] = useState(false);
-  const [activeRec, setActiveRec] = useState<PracticeRecording | null>(null);
+  const [activeRec, setActiveRec] = useState<RecordingDetail | null>(null);
+  const [opening, setOpening] = useState<string>();
+  const generation = useRef(0);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
 
@@ -88,22 +92,35 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [loopRange, setLoopRange] = useState<[number, number] | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
-  const [fitSignal, setFitSignal] = useState(0);
   const [overviewSignal, setOverviewSignal] = useState(0);
 
   const audioRef = useRef<HTMLAudioElement>(null);
-  const framesRef = useRef<PitchFrame[]>([]);
+  const drawMap = useRef<() => void>(() => {});
   const fileInputRef = useRef<HTMLInputElement>(null);
   const minimapRef = useRef<HTMLCanvasElement>(null);
 
+  useEffect(() => () => { generation.current++; }, []);
+
+  const openRecording = useCallback(async (id: string) => {
+    const request = ++generation.current;
+    setOpening(id);
+    try {
+      const record = await loadRecording(id);
+      if (request !== generation.current) return;
+      const audioBlob = record.audioId ? await loadAudio(record.audioId) : undefined;
+      if (request === generation.current) setActiveRec({ ...record, audioBlob });
+    } catch (error) {
+      if (request === generation.current) onError('打开录音失败。' + String(error));
+    } finally {
+      if (request === generation.current) setOpening(undefined);
+    }
+  }, [onError]);
+
   useEffect(() => {
     if (!initialOpenId) return;
-    const found = recordings.find((r) => r.id === initialOpenId);
-    if (found) {
-      setActiveRec(found);
-      onConsumeInitialOpen?.();
-    }
-  }, [initialOpenId, recordings, onConsumeInitialOpen]);
+    void openRecording(initialOpenId);
+    onConsumeInitialOpen?.();
+  }, [initialOpenId, openRecording, onConsumeInitialOpen]);
 
   // 切换打开录音时重置微调预览与音频 URL，并自动贴合音域
   useEffect(() => {
@@ -115,15 +132,14 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     setTuneBiasPct(Math.round((savedProfile.registerBias ?? 0) * 100));
     setTuneDirty(false);
     setSavedNotice(false);
-    setFitSignal((s) => s + 1);
+    setPlayheadSec(0);
+    setPlaying(false);
+    setLoopRange(null);
     setOverviewSignal(0);
 
     if (activeRec?.audioBlob) {
       const url = URL.createObjectURL(activeRec.audioBlob);
       setAudioUrl(url);
-      setPlayheadSec(0);
-      setPlaying(false);
-      setLoopRange(null);
       return () => {
         URL.revokeObjectURL(url);
       };
@@ -146,9 +162,6 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     return reclassifyFrames(activeRec.frames, previewProfile);
   }, [activeRec, tuneDirty, previewProfile]);
 
-  useEffect(() => {
-    framesRef.current = previewFrames;
-  }, [previewFrames]);
 
   const report = useMemo(() => analyzeRecordingReport(previewFrames), [previewFrames]);
   const previewSummary = useMemo(() => summarizeFrames(previewFrames), [previewFrames]);
@@ -210,10 +223,18 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         ctx.fillRect(lx1, 0, Math.max(2, lx2 - lx1), h);
       }
     };
-    const observer = new ResizeObserver(draw);
+    drawMap.current = draw;
+    draw();
+    return () => { drawMap.current = () => {}; };
+  }, [activeRec, previewFrames, loopRange, previewProfile.passaggioLowMidi, previewProfile.passaggioHighMidi]);
+
+  useEffect(() => {
+    const canvas = minimapRef.current;
+    if (!canvas) return;
+    const observer = new ResizeObserver(() => drawMap.current());
     observer.observe(canvas);
     return () => observer.disconnect();
-  }, [activeRec, previewFrames, loopRange, previewProfile.passaggioLowMidi, previewProfile.passaggioHighMidi]);
+  }, [activeRec?.id]);
 
   useEffect(() => {
     if (!playing) return;
@@ -236,6 +257,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
   }, [playing, loopRange]);
 
   const handleImportFile = async (file: File) => {
+    const request = generation.current;
     setAnalyzing(true);
     setAnalyzeProgress(0);
     try {
@@ -261,7 +283,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
       };
       await saveRecording(rec);
       await onRefresh();
-      setActiveRec(rec);
+      if (request === generation.current) await openRecording(rec.id);
     } catch (err) {
       onError(`音频文件分析失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -272,6 +294,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
 
   const handleReanalyzeWithLatestEngine = async () => {
     if (!activeRec?.audioBlob) return;
+    const request = generation.current;
     setReanalyzing(true);
     setAnalyzeProgress(0);
     try {
@@ -287,8 +310,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         activeRec.audioBlob, analysis.profile, analysis.a4Hz, analysis.confidenceThreshold,
         setAnalyzeProgress, reviewGate(originalGateDb, enhance)
       );
-      const updated: PracticeRecording = {
+      const updated: RecordingDetail = {
         ...activeRec,
+        audioBlob: undefined,
         id: `review-${Date.now()}`,
         createdAt: Date.now(),
         title: activeRec.title.replace(/ · (弱声增强|重解析)$/, '') + (enhance ? ' · 弱声增强' : ' · 重解析'),
@@ -299,8 +323,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
       };
       await saveRecording(updated);
       await onRefresh();
-      setActiveRec(updated);
-      setTuneDirty(false);
+      if (request === generation.current) await openRecording(updated.id);
     } catch (err) {
       onError(`重解析失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -312,8 +335,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
   const handleSaveTunedToProfile = async () => {
     // 仅允许保存用户主动调整的当前档案，防止旧录音快照覆盖多音高校准。
     if (!activeRec || !tuneDirty) return;
+    const request = generation.current;
     const nextProfile = { ...previewProfile, updatedAt: Date.now() };
-    const updatedRec: PracticeRecording = {
+    const updatedRec: RecordingDetail = {
       ...activeRec,
       ...previewSummary,
       analysis: activeRec.analysis && {...activeRec.analysis, profile: nextProfile},
@@ -328,6 +352,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     }
     const profileSaved = onUpdateProfile(nextProfile);
     await onRefresh();
+    if (request !== generation.current) return;
     setActiveRec(updatedRec);
     setTuneDirty(false);
     if (!profileSaved) {
@@ -350,26 +375,32 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     }
   };
 
-  const seekTo = (sec: number) => {
+  const seekTo = useCallback((sec: number) => {
     const clamped = Math.max(0, Math.min(activeRec?.durationSec ?? 0, sec));
     setPlayheadSec(clamped);
     if (audioRef.current) {
       audioRef.current.currentTime = clamped;
     }
+  }, [activeRec?.durationSec]);
+
+  const handleSaveNote = async (rec: RecordingMeta) => {
+    try {
+      await updateRecordingNote(rec.id, noteDraft);
+      await onRefresh();
+      setEditingNoteId(null);
+    } catch (err) {
+      onError('保存备注失败。' + String(err));
+    }
   };
 
-  const handleSaveNote = async (rec: PracticeRecording) => {
-    const updated = { ...rec, note: noteDraft };
-    await saveRecording(updated);
-    await onRefresh();
-    if (activeRec?.id === rec.id) setActiveRec(updated);
-    setEditingNoteId(null);
-  };
-
-  const handleDelete = async (id: string) => {
-    await deleteRecording(id);
-    await onRefresh();
-    if (activeRec?.id === id) setActiveRec(null);
+  const handleDelete = async (rec: RecordingMeta) => {
+    if (!window.confirm('删除「' + rec.title + '」？删除后只能从备份恢复。')) return;
+    try {
+      await deleteRecording(rec.id);
+      await onRefresh();
+    } catch (err) {
+      onError('删除录音失败。' + String(err));
+    }
   };
 
   // 当前播放头对应的帧
@@ -399,6 +430,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 onClick={() => {
                   audioRef.current?.pause();
                   setPlaying(false);
+                  generation.current++;
                   setActiveRec(null);
                 }}
                 className="cursor-pointer inline-flex shrink-0 items-center gap-1 rounded-full bg-bg px-3 py-1.5 text-xs font-medium text-brand hover:bg-[#e7f1ff]"
@@ -511,7 +543,8 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
           <div className="flex flex-col gap-2.5 lg:col-span-8 xl:col-span-9">
             <PitchRollCanvas
-              framesRef={framesRef}
+              key={activeRec.id}
+              frames={previewFrames}
               isLive={false}
               profile={previewProfile}
               keyRoot={settings.keyRoot}
@@ -522,7 +555,6 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
               onSeek={seekTo}
               loopRange={loopRange}
               maxTimeSpanSec={Math.max(60, activeRec.durationSec + 2)}
-              fitSignal={fitSignal}
               overviewSignal={overviewSignal}
               heightClass="h-[360px] sm:h-[430px]"
             />
@@ -812,140 +844,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
           </aside>
         </div>
 
-        {/* 本曲声区分布与过渡参考 */}
-        <div className="rounded-2xl border border-border bg-card p-4 sm:p-5">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <BarChart3 className="h-4 w-4 text-brand" />
-              <h3 className="text-sm font-semibold text-foreground">本曲声区分布与过渡参考</h3>
-            </div>
-            <span className="text-xs text-muted tabular-nums">
-              有效发声 {report.voicedDurationSec}s（共 {report.totalVoicedFrames} 帧）
-            </span>
-          </div>
-
-          <p className="mb-3.5 text-xs leading-relaxed text-muted">
-            {uncertainFrames > 0 && <>含 {uncertainFrames} 帧待确认估计（保留音高与候选标签）。</>}
-            过渡位置仅供回听定位，不能直接替代个人换声区校准。
-          </p>
-          {/* 快捷跳转指标卡 */}
-          <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <button
-              type="button"
-              disabled={!report.peakLowFrame}
-              onClick={() => report.peakLowFrame && seekTo(report.peakLowFrame.timeSec)}
-              className="cursor-pointer rounded-xl border border-border bg-bg p-3 text-left transition hover:border-brand/45 hover:bg-[#eef5ff] disabled:cursor-default"
-            >
-              <div className="text-[11px] text-muted">稳定最低音 · 点跳转</div>
-              <div className="mt-1 font-mono text-base font-bold text-brand tabular-nums">
-                {report.peakLowFrame
-                  ? `${midiToNoteInfo(report.peakLowFrame.midiFloat).noteName} @ ${report.peakLowFrame.timeSec.toFixed(1)}s`
-                  : '--'}
-              </div>
-            </button>
-            <button
-              type="button"
-              disabled={!report.peakHighFrame}
-              onClick={() => report.peakHighFrame && seekTo(report.peakHighFrame.timeSec)}
-              className="cursor-pointer rounded-xl border border-border bg-bg p-3 text-left transition hover:border-brand/45 hover:bg-[#eef5ff] disabled:cursor-default"
-            >
-              <div className="text-[11px] text-muted">稳定最高音 · 点跳转</div>
-              <div className="mt-1 font-mono text-base font-bold text-brand tabular-nums">
-                {report.peakHighFrame
-                  ? `${midiToNoteInfo(report.peakHighFrame.midiFloat).noteName} @ ${report.peakHighFrame.timeSec.toFixed(1)}s`
-                  : '--'}
-              </div>
-            </button>
-            <div className="rounded-xl border border-border bg-bg p-3">
-              <div className="text-[11px] text-muted">声区分布变化（参考）</div>
-              <div className="mt-1 font-mono text-base font-bold text-foreground tabular-nums">
-                {report.detectedPassaggioMidi !== null
-                  ? midiToNoteInfo(report.detectedPassaggioMidi).noteName
-                  : '未检出明显切换'}
-              </div>
-            </div>
-            <div className="rounded-xl border border-border bg-bg p-3">
-              <div className="text-[11px] text-muted">真声/强混最高音</div>
-              <div className="mt-1 font-mono text-base font-bold text-foreground tabular-nums">
-                {previewSummary.chestMaxMidi > 0
-                  ? midiToNoteInfo(previewSummary.chestMaxMidi).noteName
-                  : '--'}
-              </div>
-            </div>
-          </div>
-
-          {/* Apple 储存空间式堆叠声区占比条 + 紧凑横向图例（彻底替代 2+2+1 零值卡片） */}
-          <div className="mb-4 rounded-xl bg-bg p-3.5">
-            <div className="mb-2.5 flex h-3 w-full gap-[2px] overflow-hidden rounded-full bg-[#e3e5ec]">
-              {REG_ORDER.map((key) => {
-                const stat = report.perRegister[key];
-                if (stat.pct <= 0) return null;
-                return (
-                  <div
-                    key={key}
-                    title={`${REGISTER_META[key].shortLabel} ${stat.pct}% (${stat.seconds}s)`}
-                    style={{ width: `${stat.pct}%`, backgroundColor: REGISTER_META[key].color }}
-                  />
-                );
-              })}
-            </div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs tabular-nums">
-              {REG_ORDER.map((key) => {
-                const meta = REGISTER_META[key];
-                const stat = report.perRegister[key];
-                return (
-                  <div key={key} className={`flex items-center gap-1.5 ${stat.pct === 0 ? 'opacity-50' : ''}`}>
-                    <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: meta.color }} />
-                    <span className="text-muted">{meta.shortLabel}</span>
-                    <span className="font-mono font-semibold text-foreground">{stat.pct}%</span>
-                    <span className="font-mono text-[11px] text-muted">({stat.seconds}s)</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* 音高-声区堆叠分布柱状图 */}
-          {report.pitchBins.length > 0 && (() => {
-            const maxTotal = Math.max(...report.pitchBins.map((b) => b.total), 1);
-            return (
-              <div>
-                <div className="mb-2 text-xs text-muted">
-                  各音高上的声区分布（从左到右音高递增，便于定位混声/假声切入音高）
-                </div>
-                <div className="flex items-end gap-2 overflow-x-auto rounded-xl border border-border/70 bg-bg p-3.5 pb-2.5">
-                  {report.pitchBins.map((bin) => {
-                    const barH = Math.max(16, Math.round((bin.total / maxTotal) * 92));
-                    return (
-                      <div key={bin.midi} className="flex shrink-0 flex-col items-center gap-1" style={{ minWidth: 28 }}>
-                        <div
-                          className="flex w-5 flex-col-reverse overflow-hidden rounded-t-md bg-overlay"
-                          style={{ height: barH }}
-                          title={`${bin.noteName}: ${bin.total} 帧`}
-                        >
-                          {REG_ORDER.map((rk) => {
-                            const c = bin.counts[rk];
-                            if (!c) return null;
-                            return (
-                              <div
-                                key={rk}
-                                style={{
-                                  height: `${(c / bin.total) * 100}%`,
-                                  backgroundColor: REGISTER_META[rk].color,
-                                }}
-                              />
-                            );
-                          })}
-                        </div>
-                        <span className="font-mono text-[10px] text-muted">{bin.noteName}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })()}
-        </div>
+        <ArchiveReport report={report} previewSummary={previewSummary} uncertainFrames={uncertainFrames} seekTo={seekTo} />
       </div>
     );
   }
@@ -964,7 +863,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         onDrop={(e) => {
           e.preventDefault();
           const f = e.dataTransfer.files?.[0];
-          if (f && !analyzing) void handleImportFile(f);
+          if (f && !analyzing && !exporting && !opening) void handleImportFile(f);
         }}
         className="flex flex-col items-center justify-between gap-4 rounded-2xl border border-dashed border-[#d4d9e6] bg-white/80 px-5 py-5 text-center transition hover:border-brand/50 hover:bg-white sm:flex-row sm:px-6 sm:text-left"
       >
@@ -1007,6 +906,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
             </div>
             <button
               type="button"
+              disabled={exporting || !!opening}
               onClick={() => fileInputRef.current?.click()}
               className="cursor-pointer shrink-0 rounded-full bg-brand px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#005abd]"
             >
@@ -1015,6 +915,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
           </>
         )}
       </div>
+
+      <StoragePanel storage={storage} onBackup={onBackup} onRestore={onRestore}
+        fileResult={fileResult} backupBlocked={backupBlocked || exporting || analyzing || !!opening} />
 
       {/* 历史录音列表 */}
       <div className="flex flex-col gap-3">
@@ -1047,10 +950,12 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setActiveRec(rec)}
+                      disabled={opening === rec.id || analyzing || exporting}
+                      aria-busy={opening === rec.id}
+                      onClick={() => void openRecording(rec.id)}
                       className="cursor-pointer shrink-0 rounded-full bg-[#e7f1ff] px-3.5 py-1.5 text-xs font-semibold text-[#0058c4] transition hover:bg-[#d8e8ff]"
                     >
-                      逐帧复盘
+                      {opening === rec.id ? '读取中…' : '逐帧复盘'}
                     </button>
                   </div>
 
@@ -1090,6 +995,8 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                       />
                       <button
                         type="button"
+                        aria-label="保存备注"
+                        disabled={exporting}
                         onClick={() => void handleSaveNote(rec)}
                         className="cursor-pointer rounded-full bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#005abd]"
                       >
@@ -1119,7 +1026,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                       <FileSpreadsheet className="h-3.5 w-3.5" />
                       CSV
                     </button>
-                    {rec.audioBlob && (
+                    {rec.audioId && (
                       <button
                         type="button"
                         disabled={exporting}
@@ -1132,7 +1039,8 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                     )}
                     <button
                       type="button"
-                      onClick={() => void handleDelete(rec.id)}
+                      disabled={exporting || !!opening}
+                      onClick={() => void handleDelete(rec)}
                       className="cursor-pointer inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-[#c52432] hover:bg-[#fff0ef]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -1148,3 +1056,146 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     </div>
   );
 };
+
+const ArchiveReport = React.memo(function ArchiveReport({ report, previewSummary, uncertainFrames, seekTo }: {
+  report: ReturnType<typeof analyzeRecordingReport>;
+  previewSummary: ReturnType<typeof summarizeFrames>;
+  uncertainFrames: number;
+  seekTo: (seconds: number) => void;
+}) {
+  return (
+    <div className="rounded-2xl border border-border bg-card p-4 sm:p-5">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <BarChart3 className="h-4 w-4 text-brand" />
+          <h3 className="text-sm font-semibold text-foreground">本曲声区分布与过渡参考</h3>
+        </div>
+        <span className="text-xs text-muted tabular-nums">
+          有效发声 {report.voicedDurationSec}s（共 {report.totalVoicedFrames} 帧）
+        </span>
+      </div>
+
+      <p className="mb-3.5 text-xs leading-relaxed text-muted">
+        {uncertainFrames > 0 && <>含 {uncertainFrames} 帧待确认估计（保留音高与候选标签）。</>}
+        过渡位置仅供回听定位，不能直接替代个人换声区校准。
+      </p>
+      {/* 快捷跳转指标卡 */}
+      <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <button
+          type="button"
+          disabled={!report.peakLowFrame}
+          onClick={() => report.peakLowFrame && seekTo(report.peakLowFrame.timeSec)}
+          className="cursor-pointer rounded-xl border border-border bg-bg p-3 text-left transition hover:border-brand/45 hover:bg-[#eef5ff] disabled:cursor-default"
+        >
+          <div className="text-[11px] text-muted">稳定最低音 · 点跳转</div>
+          <div className="mt-1 font-mono text-base font-bold text-brand tabular-nums">
+            {report.peakLowFrame
+              ? `${midiToNoteInfo(report.peakLowFrame.midiFloat).noteName} @ ${report.peakLowFrame.timeSec.toFixed(1)}s`
+              : '--'}
+          </div>
+        </button>
+        <button
+          type="button"
+          disabled={!report.peakHighFrame}
+          onClick={() => report.peakHighFrame && seekTo(report.peakHighFrame.timeSec)}
+          className="cursor-pointer rounded-xl border border-border bg-bg p-3 text-left transition hover:border-brand/45 hover:bg-[#eef5ff] disabled:cursor-default"
+        >
+          <div className="text-[11px] text-muted">稳定最高音 · 点跳转</div>
+          <div className="mt-1 font-mono text-base font-bold text-brand tabular-nums">
+            {report.peakHighFrame
+              ? `${midiToNoteInfo(report.peakHighFrame.midiFloat).noteName} @ ${report.peakHighFrame.timeSec.toFixed(1)}s`
+              : '--'}
+          </div>
+        </button>
+        <div className="rounded-xl border border-border bg-bg p-3">
+          <div className="text-[11px] text-muted">声区分布变化（参考）</div>
+          <div className="mt-1 font-mono text-base font-bold text-foreground tabular-nums">
+            {report.detectedPassaggioMidi !== null
+              ? midiToNoteInfo(report.detectedPassaggioMidi).noteName
+              : '未检出明显切换'}
+          </div>
+        </div>
+        <div className="rounded-xl border border-border bg-bg p-3">
+          <div className="text-[11px] text-muted">真声/强混最高音</div>
+          <div className="mt-1 font-mono text-base font-bold text-foreground tabular-nums">
+            {previewSummary.chestMaxMidi > 0
+              ? midiToNoteInfo(previewSummary.chestMaxMidi).noteName
+              : '--'}
+          </div>
+        </div>
+      </div>
+
+      {/* Apple 储存空间式堆叠声区占比条 + 紧凑横向图例（彻底替代 2+2+1 零值卡片） */}
+      <div className="mb-4 rounded-xl bg-bg p-3.5">
+        <div className="mb-2.5 flex h-3 w-full gap-[2px] overflow-hidden rounded-full bg-[#e3e5ec]">
+          {REG_ORDER.map((key) => {
+            const stat = report.perRegister[key];
+            if (stat.pct <= 0) return null;
+            return (
+              <div
+                key={key}
+                title={`${REGISTER_META[key].shortLabel} ${stat.pct}% (${stat.seconds}s)`}
+                style={{ width: `${stat.pct}%`, backgroundColor: REGISTER_META[key].color }}
+              />
+            );
+          })}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs tabular-nums">
+          {REG_ORDER.map((key) => {
+            const meta = REGISTER_META[key];
+            const stat = report.perRegister[key];
+            return (
+              <div key={key} className={`flex items-center gap-1.5 ${stat.pct === 0 ? 'opacity-50' : ''}`}>
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: meta.color }} />
+                <span className="text-muted">{meta.shortLabel}</span>
+                <span className="font-mono font-semibold text-foreground">{stat.pct}%</span>
+                <span className="font-mono text-[11px] text-muted">({stat.seconds}s)</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 音高-声区堆叠分布柱状图 */}
+      {report.pitchBins.length > 0 && (() => {
+        const maxTotal = Math.max(...report.pitchBins.map((b) => b.total), 1);
+        return (
+          <div>
+            <div className="mb-2 text-xs text-muted">
+              各音高上的声区分布（从左到右音高递增，便于定位混声/假声切入音高）
+            </div>
+            <div className="flex items-end gap-2 overflow-x-auto rounded-xl border border-border/70 bg-bg p-3.5 pb-2.5">
+              {report.pitchBins.map((bin) => {
+                const barH = Math.max(16, Math.round((bin.total / maxTotal) * 92));
+                return (
+                  <div key={bin.midi} className="flex shrink-0 flex-col items-center gap-1" style={{ minWidth: 28 }}>
+                    <div
+                      className="flex w-5 flex-col-reverse overflow-hidden rounded-t-md bg-overlay"
+                      style={{ height: barH }}
+                      title={`${bin.noteName}: ${bin.total} 帧`}
+                    >
+                      {REG_ORDER.map((rk) => {
+                        const c = bin.counts[rk];
+                        if (!c) return null;
+                        return (
+                          <div
+                            key={rk}
+                            style={{
+                              height: `${(c / bin.total) * 100}%`,
+                              backgroundColor: REGISTER_META[rk].color,
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                    <span className="font-mono text-[10px] text-muted">{bin.noteName}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+    </div>
+  );
+});
