@@ -1,3 +1,4 @@
+import { registerLabel } from '../audio/dsp/registerClassifier';
 import { frameAt } from '../audio/session';
 import React, { useEffect, useRef, useState } from 'react';
 import { Crosshair, ZoomIn, ZoomOut, Radio, X } from 'lucide-react';
@@ -816,7 +817,7 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
           <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-muted tabular-nums">
             <span>时间：{selectedFrame.timeSec.toFixed(2)}s</span>
             <span>偏差：{selectedFrame.cents >= 0 ? `+${selectedFrame.cents}` : selectedFrame.cents} ¢</span>
-            <span>声区：{selectedFrame.register.labelZh}</span>
+            <span>声区：{registerLabel(selectedFrame)}</span>
             <span>胸/头：{Math.round(selectedFrame.register.chestRatio * 100)}%/{Math.round(selectedFrame.register.headRatio * 100)}%</span>
             <span>闭合倾向（估计）：{selectedFrame.register.closureScore}</span>
             <span>气声：{selectedFrame.register.breathinessScore}</span>

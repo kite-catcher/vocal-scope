@@ -1,6 +1,7 @@
 package com.vocalscope.app;
 
 import android.app.Activity;
+import android.content.ContentResolver;
 import android.content.Intent;
 import android.net.Uri;
 import android.util.Base64;
@@ -11,6 +12,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.OutputStream;
 
@@ -25,9 +27,14 @@ public class WavWriterPlugin extends Plugin {
             call.reject("请先完成当前导出");
             return;
         }
+        String mime = call.getString("mimeType", "audio/wav");
+        if (!"audio/wav".equals(mime) && !"text/csv".equals(mime)) {
+            call.reject("不支持的文件类型");
+            return;
+        }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("audio/wav")
+            .setType(mime)
             .putExtra(Intent.EXTRA_TITLE, call.getString("filename", "recording.wav"));
         choosing = true;
         try {
@@ -48,7 +55,13 @@ public class WavWriterPlugin extends Plugin {
             return;
         }
         try {
-            output = getContext().getContentResolver().openOutputStream(uri, "wt");
+            ContentResolver resolver = getContext().getContentResolver();
+            try {
+                output = resolver.openOutputStream(uri, "wt");
+            } catch (FileNotFoundException | UnsupportedOperationException | IllegalArgumentException e) {
+                // 部分文档提供器只接受 w。仅在打开文件时重试，不能重复写入已有块。
+                output = resolver.openOutputStream(uri, "w");
+            }
             if (output == null) throw new IOException("No stream");
             call.resolve(new JSObject().put("canceled", false));
         } catch (IOException | RuntimeException e) {
@@ -63,7 +76,7 @@ public class WavWriterPlugin extends Plugin {
             output.write(Base64.decode(call.getString("data"), Base64.NO_WRAP));
             call.resolve();
         } catch (IOException | RuntimeException e) {
-            call.reject("WAV 写入失败，请检查剩余空间", e);
+            call.reject("文件写入失败，请检查剩余空间", e);
         }
     }
 
@@ -73,7 +86,7 @@ public class WavWriterPlugin extends Plugin {
             if (output != null) output.close();
             call.resolve();
         } catch (IOException e) {
-            call.reject("WAV 保存失败", e);
+            call.reject("文件保存失败", e);
         } finally {
             output = null;
         }
@@ -81,6 +94,7 @@ public class WavWriterPlugin extends Plugin {
 
     @Override
     protected synchronized void handleOnDestroy() {
+        choosing = false;
         try {
             if (output != null) output.close();
         } catch (IOException e) {
