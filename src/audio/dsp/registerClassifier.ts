@@ -266,12 +266,33 @@ function normalizeTowardChest(val: number, chestVal: number, falsettoVal: number
   return sigmoid((linear - 0.5) * 4.0);
 }
 
-export function referencePairs(profile: CalibrationProfile): ReferencePair[] {
+export function calibrationTarget(pair: ReferencePair): number {
+  const target = pair.targetMidi;
+  return target !== undefined && Number.isInteger(target) ? target : Math.round(pair.chestRef.midi);
+}
+
+export function referencePairs(profile: CalibrationProfile): Array<ReferencePair & {targetMidi:number}> {
   if (!profile.paired) return [];
-  const {chestRef, falsettoRef, mixRef} = profile;
   const extra = Array.isArray(profile.otherPairs) ? profile.otherPairs.filter(p =>
     Number.isFinite(p?.chestRef?.midi) && Number.isFinite(p?.falsettoRef?.midi)) : [];
-  return [{chestRef, falsettoRef, mixRef}, ...extra].sort((a,b)=>a.chestRef.midi-b.chestRef.midi);
+  // 顶层沿用最新一组。仅选取声学字段，避免把整个档案嵌套写进 otherPairs。
+  return [profile, ...extra].map(pair => ({
+    targetMidi: calibrationTarget(pair),
+    chestRef: pair.chestRef, falsettoRef: pair.falsettoRef, mixRef: pair.mixRef,
+  })).sort((a,b)=>a.chestRef.midi-b.chestRef.midi);
+}
+
+export function removeCalibrationTarget(profile: CalibrationProfile, target: number): CalibrationProfile {
+  const pairs = referencePairs(profile);
+  const kept = pairs.filter(pair => pair.targetMidi !== target);
+  if (kept.length === pairs.length) return profile;
+  const current = kept.find(pair => pair.targetMidi === calibrationTarget(profile)) ?? kept[0];
+  const {chestRef, falsettoRef} = current ?? getPresetByVoiceType(profile.voiceType);
+  return {
+    ...profile, updatedAt: Date.now(), paired: !!current, calibrated: !!current,
+    targetMidi: current?.targetMidi, chestRef, falsettoRef, mixRef: current?.mixRef,
+    otherPairs: kept.filter(pair => pair !== current),
+  };
 }
 
 function frameReference(a: AcousticFeatures, midi: number): RegisterReference {
@@ -680,7 +701,8 @@ export function buildCalibrationFromSamples(
   falsettoSamples: CalibrationSampleInput[],
   slideSamples: CalibrationSampleInput[],
   mixSamples: CalibrationSampleInput[] = [],
-  repeatSamples: CalibrationSampleInput[] = []
+  repeatSamples: CalibrationSampleInput[] = [],
+  targetMidi?: number
 ): CalibrationBuildResult {
   const baseProfile = normalizeProfile(rawBaseProfile);
   const warnings: string[] = [];
@@ -728,6 +750,15 @@ export function buildCalibrationFromSamples(
   const chestRef = extractRef(usedChest, baseProfile.chestRef);
   const falsettoRef = extractRef(usedFalsetto, baseProfile.falsettoRef);
 
+  // 实测中位值达到相邻半音边界时拒绝保存，原档案（包括混声）原样返回。
+  const outsideTarget = (ref: RegisterReference) =>
+    targetMidi !== undefined && (!Number.isInteger(targetMidi) || Math.abs(ref.midi - targetMidi) >= .5);
+  if (outsideTarget(chestRef) || outsideTarget(falsettoRef)) {
+    const part = outsideTarget(chestRef) ? '真声' : '假声';
+    warnings.push(part + '与参考音相差至少 50 音分，请试听后重采这一项。');
+    return {accepted:false, profile:rawBaseProfile, separationScore:null, warnings};
+  }
+
   // 分离度基于音高无关指标：HER(45%) + H1-H2(35%) + UHR(20%)
   const herGap = (chestRef.herDb ?? 0) - (falsettoRef.herDb ?? 0);
   const h1h2Gap = falsettoRef.h1h2Db - chestRef.h1h2Db;
@@ -762,6 +793,10 @@ export function buildCalibrationFromSamples(
   if (mixSamples.length) {
     const clean=mixSamples.filter(usable);
     const mid=extractRef(clean,chestRef);
+    if (clean.length >= MIN_CALIBRATION_SAMPLES && outsideTarget(mid)) {
+      warnings.push('混声与参考音相差至少 50 音分，请重采或清除本次混声。');
+      return {accepted:false, profile:rawBaseProfile, separationScore, warnings};
+    }
     const relative=referencePosition(mid,chestRef,falsettoRef);
     if (paired && clean.length>=MIN_CALIBRATION_SAMPLES && Math.abs(mid.midi-chestRef.midi)<=1.5 &&
         spread(clean,mid)<=.55 && relative>=.22 && relative<=.78 &&
@@ -769,8 +804,8 @@ export function buildCalibrationFromSamples(
           {chestRef,falsettoRef,mixRef:mid})).length >= clean.length*.7) mixRef=mid;
     else warnings.push('混声样本与两端区分不足或音高不一致，未采用个人混声参考。');
   }
-  const otherPairs = paired ? referencePairs(baseProfile).filter(p =>
-    Math.round(p.chestRef.midi)!==Math.round(chestRef.midi)) : [];
+  const slot = targetMidi ?? Math.round(chestRef.midi);
+  const otherPairs = paired ? referencePairs(baseProfile).filter(p => p.targetMidi !== slot) : [];
   let {passaggioLowMidi,passaggioHighMidi,passaggioSource,slideCenters}=baseProfile;
   if (usedSlide.length || repeatSamples.length) {
     const first=slideTransition(usedSlide);
@@ -794,6 +829,7 @@ export function buildCalibrationFromSamples(
       noiseFloorDb,
       registerBias: baseProfile.registerBias ?? 0,
       paired,
+      targetMidi: paired ? slot : undefined,
       otherPairs,
       slideCenters,
       mixRef,

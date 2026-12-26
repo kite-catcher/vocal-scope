@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ChevronDown, ChevronUp, Activity, Wind, Waves, Gauge } from 'lucide-react';
 import type { CalibrationProfile, PitchFrame, VibratoMetrics } from '../audio/types';
+import { registerLabel } from '../audio/dsp/registerClassifier';
 import { REGISTER_META } from '../audio/types';
 import { formatSpanLabel, midiToNoteInfo } from '../audio/musicTheory';
 
@@ -53,53 +54,58 @@ export const VocalDashboard: React.FC<VocalDashboardProps> = ({
     <aside className="flex flex-col gap-3">
       {/* 胸声 ↔ 头声连续混声光谱条 */}
       <div className="rounded-2xl border border-border bg-card p-3.5">
-        <div className="mb-2 flex items-center justify-between">
+        <div className="mb-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-medium text-muted">
-            <Activity className="h-3.5 w-3.5 text-pink-400" />
+            <Activity className="h-3.5 w-3.5 text-brand" />
             <span>声区倾向（估计）</span>
           </div>
           {voiced && reg ? (
-            <span className={`font-mono text-xs tabular-nums ${isHeldNote ? 'text-slate-400' : 'text-foreground'}`}>
-              {isHeldNote ? '上音 · ' : ''}{reg.uncertain ? "待确认" : reg.personalMix ? "匹配个人混声" : `倾向值　胸 ${chestPct} · 头 ${headPct}`}
+            <span className={`font-mono text-xs font-medium tabular-nums ${isHeldNote ? 'text-muted' : 'text-foreground'}`}>
+              {isHeldNote ? '上音 · ' : ''}{latestFrame && registerLabel(latestFrame, true)}
             </span>
           ) : (
-            <span className="text-xs text-slate-500">等待发声</span>
+            <span className="text-xs text-muted">等待发声</span>
           )}
         </div>
+        {voiced && reg && <div className="mb-2 flex flex-wrap justify-between gap-1 text-xs text-muted tabular-nums">
+          <span>胸声倾向 {chestPct}%</span>
+          {reg.uncertain && <span>声区待确认</span>}
+          <span>头声倾向 {headPct}%</span>
+        </div>}
         <div className="relative h-3.5 w-full overflow-hidden rounded-full bg-overlay">
           <div
-            className="absolute inset-0 opacity-30"
+            className="absolute inset-0 opacity-35"
             style={{
               background: 'linear-gradient(90deg, #F59E0B 0%, #EC4899 45%, #A855F7 70%, #38BDF8 100%)',
             }}
           />
           {voiced && reg && (
             <div
-              className="absolute top-1/2 h-5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.85)] transition-[left] duration-100"
+              className="absolute top-1/2 h-4 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground ring-2 ring-white shadow-sm transition-[left] duration-100"
               style={{ left: `${Math.max(4, Math.min(96, headPct))}%` }}
             />
           )}
         </div>
-        <div className="mt-1.5 flex justify-between text-[10px] text-muted">
-          <span className="text-amber-300/90">真声/胸声</span>
-          <span className="text-pink-300/90">强混</span>
-          <span className="text-purple-300/90">弱混</span>
-          <span className="text-sky-300/90">假声/头声</span>
+        <div className="mt-1.5 flex justify-between text-[11px] text-muted">
+          <span>真声/胸声</span>
+          <span>强混</span>
+          <span>弱混</span>
+          <span>假声/头声</span>
         </div>
 
         {/* 紧凑真假声倾向微调滑块 */}
         <div className="mt-3 border-t border-border/70 pt-2.5">
-          <div className="mb-1 flex items-center justify-between text-[11px]">
+          <div className="mb-1.5 flex items-center justify-between text-[11px]">
             <span className="text-muted">判定倾向微调</span>
-            <span className="font-mono text-foreground tabular-nums">
+            <span className="font-mono font-medium text-foreground tabular-nums">
               {(() => {
                 const b = Math.round((profile.registerBias ?? 0) * 100);
                 return b > 0 ? `+${b}% 偏假` : b < 0 ? `${b}% 偏真` : '0% 中立';
               })()}
             </span>
           </div>
-          <div className="flex items-center gap-2 text-[10px] text-muted">
-            <span>真</span>
+          <div className="flex items-center gap-2 text-[11px] text-muted">
+            <span className="shrink-0">偏真</span>
             <input
               type="range"
               aria-label="仪表盘真假声倾向微调"
@@ -113,9 +119,9 @@ export const VocalDashboard: React.FC<VocalDashboardProps> = ({
                   registerBias: Number(e.target.value) / 100,
                 })
               }
-              className="h-1.5 flex-1 cursor-pointer appearance-none rounded-lg bg-overlay accent-pink-400"
+              className="flex-1 cursor-pointer"
             />
-            <span>假</span>
+            <span className="shrink-0">偏假</span>
           </div>
         </div>
       </div>
@@ -123,31 +129,31 @@ export const VocalDashboard: React.FC<VocalDashboardProps> = ({
       {/* 声带闭合度 / 气声度 */}
       <div className="grid grid-cols-2 gap-2.5">
         <div className="rounded-2xl border border-border bg-card p-3">
-          <div className="mb-1.5 flex items-center justify-between text-xs text-muted">
-            <span className="flex items-center gap-1">
-              <Gauge className="h-3.5 w-3.5 text-emerald-400" />
-              闭合倾向（估计）
+          <div className="mb-2 flex items-center justify-between gap-2 text-xs text-muted">
+            <span className="flex items-center gap-1.5 truncate">
+              <Gauge className="h-3.5 w-3.5 shrink-0 text-muted" />
+              <span className="truncate">闭合倾向</span>
             </span>
             <span className="font-mono font-semibold text-foreground tabular-nums">{closure}</span>
           </div>
           <div className="h-2 w-full overflow-hidden rounded-full bg-overlay">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-[width] duration-100"
+              className="h-full rounded-full bg-[#28b45a] transition-[width] duration-100"
               style={{ width: `${closure}%` }}
             />
           </div>
         </div>
         <div className="rounded-2xl border border-border bg-card p-3">
-          <div className="mb-1.5 flex items-center justify-between text-xs text-muted">
-            <span className="flex items-center gap-1">
-              <Wind className="h-3.5 w-3.5 text-teal-400" />
-              气声程度
+          <div className="mb-2 flex items-center justify-between gap-2 text-xs text-muted">
+            <span className="flex items-center gap-1.5 truncate">
+              <Wind className="h-3.5 w-3.5 shrink-0 text-muted" />
+              <span className="truncate">气声程度</span>
             </span>
             <span className="font-mono font-semibold text-foreground tabular-nums">{breath}</span>
           </div>
           <div className="h-2 w-full overflow-hidden rounded-full bg-overlay">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-sky-500 to-teal-300 transition-[width] duration-100"
+              className="h-full rounded-full bg-[#0ea5e9] transition-[width] duration-100"
               style={{ width: `${breath}%` }}
             />
           </div>
@@ -158,28 +164,28 @@ export const VocalDashboard: React.FC<VocalDashboardProps> = ({
       <div className="rounded-2xl border border-border bg-card p-3.5">
         <div className="mb-2 flex items-center justify-between text-xs text-muted">
           <span>输入电平（dBFS）</span>
-          <span className="font-mono text-foreground tabular-nums">
+          <span className="font-mono font-medium text-foreground tabular-nums">
             {latestFrame ? `${db.toFixed(1)} dB` : '-- dB'}
           </span>
         </div>
         <div className="mb-3 h-2 w-full overflow-hidden rounded-full bg-overlay">
           <div
             className={`h-full rounded-full transition-[width] duration-75 ${
-              db > -6 ? 'bg-red-500' : db > -18 ? 'bg-amber-400' : 'bg-emerald-400'
+              db > -6 ? 'bg-[#e53935]' : db > -18 ? 'bg-[#f59e0b]' : 'bg-[#28b45a]'
             }`}
             style={{ width: `${dbPct}%` }}
           />
         </div>
         <div className="grid grid-cols-2 gap-2 text-xs">
-          <div className="rounded-xl bg-overlay/70 p-2.5">
+          <div className="rounded-xl bg-bg p-2.5">
             <div className="text-[11px] text-muted">长音稳定度</div>
             <div className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
               {vibrato.pitchStabilityCents > 0 ? `±${vibrato.pitchStabilityCents.toFixed(1)} ¢` : '--'}
             </div>
           </div>
-          <div className="rounded-xl bg-overlay/70 p-2.5">
+          <div className="rounded-xl bg-bg p-2.5">
             <div className="flex items-center gap-1 text-[11px] text-muted">
-              <Waves className="h-3 w-3 text-sky-400" />
+              <Waves className="h-3 w-3 text-muted" />
               颤音检测
             </div>
             <div className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
@@ -191,18 +197,18 @@ export const VocalDashboard: React.FC<VocalDashboardProps> = ({
 
       {/* 本次练习音域统计 */}
       <div className="rounded-2xl border border-border bg-card p-3.5">
-        <div className="mb-1.5 flex items-center justify-between text-xs">
+        <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
           <span className="font-medium text-muted">本次稳定音域</span>
           <button
             type="button"
             onClick={onOpenCalibration}
-            className={`cursor-pointer rounded-full border px-2 py-0.5 text-[10px] transition ${
+            className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
               profile.calibrated
-                ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-                : 'border-amber-400/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                ? 'bg-[#e6f5ec] text-[#15733d] hover:bg-[#d8efdf]'
+                : 'bg-[#e7f1ff] text-[#0058c4] hover:bg-[#d8e8ff]'
             }`}
           >
-            {profile.calibrated ? '已个人校准' : '去校准更准 →'}
+            {profile.calibrated ? '已个人校准' : '去校准更准'}
           </button>
         </div>
         <div className="font-mono text-sm font-semibold text-foreground tabular-nums">
@@ -228,8 +234,8 @@ export const VocalDashboard: React.FC<VocalDashboardProps> = ({
                 key={key}
                 className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] transition ${
                   active
-                    ? 'border-white/50 bg-overlay text-foreground'
-                    : 'border-border/60 bg-bg/50 text-muted'
+                    ? 'border-brand/45 bg-[#eef5ff] font-medium text-foreground'
+                    : 'border-transparent bg-bg text-muted'
                 }`}
               >
                 <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: meta.color }} />

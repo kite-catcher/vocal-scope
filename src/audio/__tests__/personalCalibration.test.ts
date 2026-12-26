@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildCalibrationFromSamples, DEFAULT_CALIBRATION_PROFILES, RegisterClassifier } from '../dsp/registerClassifier';
-import { calibrationRun, slideTransition } from '../dsp/calibration';
+import { buildCalibrationFromSamples, DEFAULT_CALIBRATION_PROFILES, RegisterClassifier, referencePairs, removeCalibrationTarget } from '../dsp/registerClassifier';
+import { calibrationRun, slideTransition, hasNoiseInterference } from '../dsp/calibration';
 import { VocalAcousticAnalyzer } from '../dsp/vocalAcoustics';
 import type { PitchFrame } from '../types';
 
@@ -158,5 +158,77 @@ describe('V1.5 声区稳定性', () => {
     expect(slideTransition(glide.map((f,i)=>({...f,acoustics:vowel(i>=36 && i<46 ? 0 : 1)})))).toBeNull();
     expect(slideTransition(glide.map((f,i)=>({...f,acoustics:vowel(1-i/79)})))).toBeNull();
     expect(slideTransition(glide.map((f,i)=>({...f,acoustics:vowel(i<40?0:1)})))).toBeNull();
+  });
+});
+
+describe('V1.5.2 多音高校准保护', () => {
+  const add = (p: typeof preset, target: number, chest = target, falsetto = chest, mix?: number) =>
+    buildCalibrationFromSamples(p, [], sustain(1, chest), sustain(0, falsetto), [],
+      mix === undefined ? [] : sustain(.5, mix), [], target);
+  const sharp = add(preset, 61, 61, 61, 61).profile;
+  const profile = add(sharp, 60, 60.31).profile;
+
+  it.each([[60.6, 60.6, undefined], [60, 59.5, undefined], [59.5, 60, undefined], [60, 60, 60.5]])(
+    '偏离目标半音时不替换相邻的混声参考（真声 %s、假声 %s）', (a, b, m) => {
+      const bad = add(sharp, 60, a, b, m);
+      expect(bad.accepted).toBe(false);
+      expect(bad.profile).toBe(sharp);
+      expect(bad.warnings.join('')).toContain('重采');
+    });
+
+  it('按所选音替换，保留实测音高与相邻音的混声', () => {
+    const saved = add(profile, 60, 59.52, 60.25);
+    expect(saved.accepted).toBe(true);
+    expect(saved.profile).toMatchObject({targetMidi: 60, chestRef: {midi: 59.52}});
+    expect(referencePairs(saved.profile).map(p => p.targetMidi)).toEqual([60,61]);
+    expect(saved.profile.otherPairs?.[0].mixRef).toEqual(sharp.mixRef);
+  });
+
+  it('旧档可继续校准，声学距离按实测音高计算', () => {
+    const legacy = {...profile, targetMidi: undefined, otherPairs: [{...sharp, targetMidi: undefined}]};
+    const read = referencePairs(legacy);
+    expect(read.map(p => p.targetMidi)).toEqual([60,61]);
+    expect(read[0].chestRef.midi).toBe(60.31);
+    expect(add(legacy,61).profile.otherPairs?.[0]).toMatchObject({targetMidi:60});
+    const measured = (p: typeof preset) => new RegisterClassifier(p).classify(vowel(.3), 60.2, .95, true);
+    expect(measured(profile)).toEqual(measured({...profile, targetMidi: 59}));
+  });
+
+  it('删除单音只影响该组，删除最后一组回退到预设音色，保留底噪、偏移与音域', () => {
+    const withEdit = {...profile, minMidi:39, registerBias:.08, noiseFloorDb:-73};
+    const left = removeCalibrationTarget(withEdit, 60);
+    expect(left).toMatchObject({targetMidi:61, paired:true, mixRef:sharp.mixRef});
+    expect(referencePairs(withEdit)).toHaveLength(2);
+    expect(removeCalibrationTarget(withEdit, 61)).toMatchObject({targetMidi:60, otherPairs:[]});
+    expect(removeCalibrationTarget(withEdit, 67)).toBe(withEdit);
+    const reset = removeCalibrationTarget(left, 61);
+    expect(reset).toMatchObject({minMidi:39, registerBias:.08, noiseFloorDb:-73,
+      paired:false, calibrated:false, chestRef:preset.chestRef, falsettoRef:preset.falsettoRef});
+    expect(reset.mixRef).toBeUndefined();
+    expect(referencePairs(reset)).toHaveLength(0);
+  });
+});
+
+describe('底噪采集', () => {
+  const silence = frames.map(f => ({...f, voiced:false, frequencyHz:0, midiFloat:0, loudnessDb:-65}));
+  it('不因孤立片段或不连续的有声帧中止', () => {
+    expect(hasNoiseInterference(silence.map((f,i) => i%2 ? f : frames[i]))).toBe(false);
+    expect(hasNoiseInterference([...frames.slice(0,6), ...frames.slice(31,37)])).toBe(false);
+  });
+  it.each([100,120])('%d Hz 稳定嗡声不会锁死采集', hz => {
+    const wave = Float32Array.from({length:4096},(_,i) => {
+      const t=2*Math.PI*hz*i/48000;
+      return .018*(Math.sin(t)+.18*Math.sin(2*t)+.06*Math.sin(3*t));
+    });
+    const acoustics = new VocalAcousticAnalyzer().analyze(wave,48000,hz);
+    const buzz = frames.map(f=>({...f,frequencyHz:hz,midiFloat:69+12*Math.log2(hz/440),
+      loudnessDb:acoustics.rmsDb, acoustics}));
+    expect(hasNoiseInterference(buzz)).toBe(false);
+  });
+  it('持续发声时提示重测，兼顾低沉男声、弱声起音与持续稳定元音', () => {
+    const low = frames.map((f,i) => ({...f,frequencyHz:87.3,midiFloat:41+.1*Math.sin(i),
+      loudnessDb:-47,acoustics:vowel(.25)}));
+    expect(hasNoiseInterference([...silence.slice(0,31), ...low.slice(31)])).toBe(true);
+    expect(hasNoiseInterference(frames)).toBe(true);
   });
 });

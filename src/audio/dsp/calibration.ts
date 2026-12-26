@@ -27,6 +27,36 @@ function median(values:number[]) {
   return values.sort((a,b)=>a-b)[Math.floor(values.length/2)];
 }
 
+// 短促杂音不会打断测量。持续的窄带嗡声即使被跟踪成音高，也不等同于人声。
+// 按本轮较安静的 20% 估算环境响度，结合音高起伏、多个谐波和相对响度判断。
+export function hasNoiseInterference(frames: readonly PitchFrame[]): boolean {
+  const windowSize = 12; // 连续约 0.19 秒
+  if (frames.length < windowSize) return false;
+  const levels = frames.map(f => f.loudnessDb).sort((a,b) => a-b);
+  const floor = levels[Math.floor(levels.length * .2)];
+  let run = 0;
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    const gap = i ? f.timeSec - frames[i-1].timeSec : 0;
+    if (gap <= 0 || gap > .025) run = 0;
+    if (!f.voiced || f.confidence < .65) {
+      run = 0;
+      continue;
+    }
+    if (++run < windowSize) continue;
+    const segment = frames.slice(i + 1 - windowSize, i + 1);
+    const pitch = segment.map(s => s.midiFloat).sort((a,b) => a-b);
+    const moving = pitch[windowSize-2] - pitch[1] > .12;
+    const prominent = median(segment.map(s => s.loudnessDb)) - floor > 6;
+    const harmonics = median(segment.map(s => s.acoustics.harmonicEnergyRatioDb));
+    const upper = median(segment.map(s => s.acoustics.upperHarmonicRatioDb));
+    // 即使起始时已经在唱，强而丰富的泛音也可识别为持续发声。
+    if (harmonics > -5 && upper > -17) return true;
+    if (harmonics > -20 && upper > -32 && (moving || prominent)) return true;
+  }
+  return false;
+}
+
 // 首次上行。复核可下行，按音高从低到高对齐后比较两侧的持续变化。
 export function slideTransition(samples: readonly CalibrationSampleInput[], review = false): number | null {
   if (samples.length < 24) return null;

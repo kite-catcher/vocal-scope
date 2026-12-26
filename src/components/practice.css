@@ -1,138 +1,190 @@
 .practice {
-  --mint: #73e4c6;
-  --target: #96acff;
-  --warm: #ffc17c;
-  --soft: #b7c7dd;
-  --line: #2b3c52;
-  max-width: 1216px;
-  margin: 12px auto;
+  --action: #0066d6;
+  --target: #0066d6;
+  --warm: #a44c05;
+  --soft: #60636c;
+  --line: #e3e4e8;
+  max-width: 1260px;
+  margin: 0 auto;
   font-size: 14px;
-  color: #edf3ff;
+  color: #1d1d1f;
   font-variant-numeric: tabular-nums;
 }
-.practice-heading,.practice-actions,.transpose,.plot-key,.practice h2,.practice button,.practice-hint,.instructions p {
+.practice-heading,.practice-title-row,.practice-actions,.practice-controls-bar,.transpose-seg,.plot-key,.practice h2,.practice button:not(.ios-switch),.practice-hint,.instructions p {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-.practice-heading,.transpose { justify-content: space-between; margin-bottom: 18px }
-.practice h1 { font-weight: 700; font-size: 26px; letter-spacing: -.03em }
-.practice h2 { font-size: 16px; font-weight: 650 }
-.practice p,.transpose,.plot-key { font-size: 13px; color: var(--soft); line-height: 1.65 }
+.practice-heading { justify-content: space-between; margin-bottom: 18px; gap: 16px }
+.practice-title-row { justify-content: space-between }
+.practice h1 { font-weight: 600; font-size: clamp(24px,2vw,30px); letter-spacing: -.025em; line-height: 1.2 }
+.practice h2 { font-size: 15px; font-weight: 600 }
+.practice p,.plot-key { font-size: 13px; color: var(--soft); line-height: 1.6 }
+/* 与顶栏/专业模式统一的无框 Apple 分段指示器 */
 .practice-heading ol {
   display: grid;
   grid-template-columns: repeat(3,1fr);
-  padding: 3px;
-  background: #101a29;
-  border: 1px solid var(--line);
+  padding: 3.5px;
+  background: rgba(118,118,128,.11);
   border-radius: 13px;
   text-align: center;
-  color: var(--soft);
+  color: #535663;
+  flex-shrink: 0;
 }
-.practice-heading li { min-width: 88px; line-height: 42px; font-size: 13px; border-radius: 10px }
-.practice-heading li[aria-current] { background: #28374c; color: white; font-weight: 650 }
-.practice-columns { display:grid; grid-template-columns: minmax(0,1fr) 292px; gap: 18px }
-.practice-panel { border: 1px solid var(--line); background: #182333; border-radius: 18px; padding: 20px }
+.practice-heading li { min-width: 84px; line-height: 36px; font-size: 13px; font-weight: 500; border-radius: 9.5px; padding: 0 10px }
+.practice-heading li[aria-current] { background: white; color: #1d1d1f; box-shadow: 0 1px 3px rgba(15,23,42,.1),0 1px 2px rgba(15,23,42,.05); font-weight: 600 }
+.practice-columns { display: grid; grid-template-columns: minmax(0,1fr) 316px; gap: 18px; align-items: start }
+.practice-panel { border: 1px solid rgba(15,23,42,.06); background: white; box-shadow: var(--sheet); border-radius: 22px; padding: 20px }
 .note-display {
-  display:grid;
-  grid-template-columns: 1fr minmax(120px,40%) 1fr;
-  align-items:center;
-  margin: 3px 0 16px;
+  display: grid;
+  grid-template-columns: 1fr minmax(120px,42%) 1fr;
+  align-items: center;
+  margin: 2px 0 16px;
   color: var(--soft);
-  font-size: 13px;
+  font-size: 12.5px;
 }
-.note-display strong { display:block; line-height:1.2; font-size:46px; color:#f1f5ff; letter-spacing:-.045em }
-.note-display > div:last-child { text-align:right }
+.note-display strong { display: block; line-height: 1.15; font-size: 42px; font-weight: 600; color: #1d1d1f; letter-spacing: -.035em }
+.note-display[data-idle=true] > div:first-child strong { color: #c7cbd6; font-weight: 300 }
+.note-display > div:last-child { text-align: right }
 .note-display > div:last-child strong { color: var(--target) }
-.tuning { text-align:center; color: var(--warm); font-size:22px }
-.tuning[data-on=true] { color: var(--mint) }
-.tuning div { position:relative; height:6px; border-radius:5px; margin:12px auto; background:linear-gradient(to right,#344258 39%,#246052 39% 61%,#344258 61%) }
-.tuning div::before,.tuning i { position:absolute; top:50%; left:50%; transform: translate(-50%,-50%) }
-.tuning div::before { content:''; width:2px; height:16px; background:#b9dccf }
-.tuning i { height:14px; width:14px; background:currentColor; border-radius:50% }
-.pitch-grid { height:clamp(250px,34vh,414px); border-radius:12px; background:#101a29; padding:10px 12px 28px 39px }
-.pitch-grid > div { height:100%; position:relative }
-.pitch-grid svg * { vector-effect:non-scaling-stroke }
-.pitch-grid span,.pitch-grid small { position:absolute; color:#b4c4d9; font-size:12px }
-.pitch-grid span { right:calc(100% + 6px); transform:translateY(-50%) }
-.pitch-grid small { top:calc(100% + 3px) }
-.plot-key { margin:12px 0; gap:16px }
-.plot-key span::before { content:''; display:inline-block; width:18px; height:3px; border-radius:2px; background:var(--mint); margin-right:6px; vertical-align:middle }
-.plot-key span:first-child::before { border:1px dashed var(--target); height:9px; background:#91a9ff25 }
-.plot-key span:nth-child(3)::before { background:var(--warm) }
-.plot-key em { margin-left:auto; font-weight:600; font-style:normal }
-.practice-hint { background:#202f42; min-height:46px; padding:10px 13px; border-radius:12px; font-weight:500 }
-.practice-hint svg,.practice h2 svg { color:var(--mint); flex-shrink:0 }
-.practice button,.practice select,.practice input[type=number] {
-  justify-content:center;
-  min-height:44px;
-  background:#223046;
-  padding: 8px 14px;
-  gap:6px;
-  border:1px solid #394b63;
-  border-radius:11px;
-  color:#f3f7ff;
-  font-weight:600;
+.tuning { text-align: center; color: var(--warm); font-size: 20px }
+.tuning[data-on=true] { color: #08784c }
+.tuning[data-idle=true] { color: #86868b; font-size: 14px; font-weight: 500 }
+.tuning div { position: relative; height: 6px; border-radius: 5px; margin: 11px auto; background: linear-gradient(to right,#d9dce4 39%,#9ddabd 39% 61%,#d9dce4 61%) }
+.tuning[data-idle=true] div { background: #e6e8f0 }
+.tuning div::before,.tuning i { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%) }
+.tuning div::before { content: ''; width: 2px; height: 15px; background: #10935e }
+.tuning[data-idle=true] div::before { background: #c7cbd6 }
+.tuning i { height: 14px; width: 14px; background: currentColor; border-radius: 50% }
+.pitch-grid {
+  height: clamp(250px,34vh,400px); border-radius: 15px;
+  background: linear-gradient(180deg,#121b2e 0%,#0c1322 100%);
+  box-shadow: inset 0 1px 4px rgba(0,0,0,.35),0 0 0 1px rgba(15,23,42,.08);
+  padding: 10px 12px 28px 39px;
 }
-.practice button:not(:disabled):hover { filter:brightness(1.15) }
-.practice button:active { transform:translateY(1px) }
-.practice button.primary { background:var(--mint); color:#071c1a; border-color:transparent; flex:1 }
-.practice button.stop { color:#ffbdc2; background:#422735; border-color:#754453; flex:1 }
-.practice-actions { margin:14px 0 }
-.practice-actions button { min-height:48px }
-.practice-actions [hidden],.practice .options-toggle { display:none }
-.transpose { margin: 0 0 10px }
-.transpose button { color:var(--soft); background:transparent }
-.instructions p { margin-top:14px }
-.instructions span { width:26px; line-height:24px; border-radius:50%; border:1px solid #566b85; text-align:center }
-.instructions p[data-active=true] { color:var(--mint); font-weight:650 }
-.instructions p[data-active=true] span { color:#081a1b; background:var(--mint); border-color:var(--mint) }
-.practice aside > div + div { margin-top:14px }
-.practice fieldset { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:16px 0 10px; color:var(--soft); font-size:13px }
-.practice fieldset > label:first-child,.headphone { grid-column:1/-1 }
-.practice fieldset select { display:block; margin-top:5px; width:100%; padding:6px; background:#101a29; font-size:14px }
-.practice fieldset label:nth-child(4) { grid-column:1/-1 }
-.headphone { display:flex; align-items:center; gap:9px; min-height:44px }
-.headphone input { width:18px; height:18px; accent-color:var(--mint) }
-.note-results { display:grid; grid-template-columns:repeat(auto-fit,minmax(68px,1fr)); gap:6px; margin-top:12px }
-.practice .note-results button { display:block; font-size:12px; padding:7px 2px }
-.note-results button[aria-pressed=true] { border-color:#ebf2ff }
-.note-results span { display:block; color:var(--warm) }
-.note-results [data-hit=true] span { color:var(--mint) }
+.pitch-grid > div { height: 100%; position: relative }
+.pitch-grid svg * { vector-effect: non-scaling-stroke }
+.pitch-grid span,.pitch-grid small { position: absolute; color: #b4c4d9; font-size: 12px }
+.pitch-grid span { right: calc(100% + 6px); transform: translateY(-50%) }
+.pitch-grid small { top: calc(100% + 3px) }
+.plot-key { margin: 12px 0; gap: 16px }
+.plot-key span:nth-child(2)::before { background: #17b08a }
+.plot-key span::before { content: ''; display: inline-block; width: 18px; height: 3px; border-radius: 2px; background: var(--action); margin-right: 6px; vertical-align: middle }
+.plot-key span:first-child::before { border: 1px dashed var(--target); height: 9px; background: #91a9ff25 }
+.plot-key span:nth-child(3)::before { background: #e88717 }
+.plot-key em { margin-left: auto; font-weight: 600; font-style: normal; color: #1d1d1f }
+.practice-hint { background: #e9f2ff; color: #0054a9; min-height: 44px; padding: 10px 13px; border-radius: 13px; font-weight: 500; font-size: 13px }
+.practice-hint[data-tone=muted] { background: #f4f5f8; color: var(--soft); font-weight: 450 }
+.practice-hint svg,.practice h2 svg { color: var(--action); flex-shrink: 0 }
+.practice-hint[data-tone=muted] svg { color: var(--soft) }
+.practice button:not(.ios-switch),.practice select,.practice input[type=number] {
+  justify-content: center;
+  min-height: 42px;
+  background: #fff;
+  padding: 0 14px;
+  gap: 6px;
+  border: 1px solid #dfe1e8;
+  border-radius: 12px;
+  color: #1d1d1f;
+  font-weight: 550;
+}
+.practice button:not(.ios-switch):not(:disabled):hover { background: #f3f5fa }
+.practice button.primary {
+  background: var(--action); color: #fff; border-color: transparent;
+  border-radius: 999px; min-width: 152px; padding: 0 24px; font-weight: 600;
+  box-shadow: 0 2px 6px #0066d626;
+}
+.practice button.primary:not(:disabled):hover { background: #005abd }
+.practice button.stop {
+  color: #bb151b; background: #fce4e3; border-color: #efb4b2;
+  border-radius: 999px; min-width: 152px; padding: 0 24px; font-weight: 600;
+}
+.practice-controls-bar {
+  justify-content: space-between;
+  margin: 14px 0 8px;
+  padding: 10px 14px;
+  background: white;
+  border: 1px solid #181a2a0e;
+  border-radius: 18px;
+  box-shadow: var(--sheet);
+  flex-wrap: wrap;
+}
+.transpose-seg { gap: 4px; background: #f4f5f8; padding: 4px; border-radius: 12px }
+.transpose-seg button {
+  min-height: 36px; border: 0; background: white; border-radius: 9px;
+  padding: 0 12px; font-size: 13px; box-shadow: 0 1px 2px #11152c12;
+}
+.transpose-seg button:disabled { background: transparent; box-shadow: none }
+.transpose-key { font-size: 13px; font-weight: 600; color: #1d1d1f; padding: 0 8px; white-space: nowrap }
+.practice-actions { gap: 8px; margin-left: auto }
+.practice-actions button { min-height: 44px; border-radius: 999px; padding: 0 16px }
+.practice-actions [hidden],.practice button.options-toggle { display: none }
+.instructions { padding: 16px 18px }
+.instructions p { margin-top: 10px; font-size: 13px }
+.instructions span {
+  width: 22px; height: 22px; line-height: 20px; border-radius: 50%;
+  border: 1px solid #c5c9d4; text-align: center; font-size: 12px; flex-shrink: 0;
+}
+.instructions p[data-active=true] { color: var(--action); font-weight: 600 }
+.instructions p[data-active=true] span { color: #fff; background: var(--action); border-color: var(--action) }
+.practice aside > div + div { margin-top: 14px }
+.practice fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; margin: 14px 0 6px; color: var(--soft); font-size: 12.5px }
+.practice fieldset > label:first-child,.headphone { grid-column: 1/-1 }
+.practice fieldset select {
+  display: block; margin-top: 5px; width: 100%; min-height: 38px;
+  padding: 0 28px 0 10px; background-color: #f5f6f9; border-color: #e2e4ec; border-radius: 10px; font-size: 13.5px;
+}
+.practice fieldset label:nth-child(4) { grid-column: 1/-1 }
+.headphone {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding-top: 8px; margin-top: 2px; border-top: 1px solid #eceef2;
+}
+.headphone-copy { display: flex; flex-direction: column; min-width: 0 }
+.headphone-copy > span { font-size: 13.5px; font-weight: 500; color: #1d1d1f; line-height: 1.3 }
+.headphone-copy > small { font-size: 12px; color: var(--soft); line-height: 1.4; margin-top: 2px }
+.note-results { display: grid; grid-template-columns: repeat(auto-fit,minmax(68px,1fr)); gap: 6px; margin-top: 12px }
+.practice .note-results button { display: block; font-size: 12px; padding: 7px 2px; border-radius: 11px }
+.note-results button[aria-pressed=true] { border-color: #0066d6; background: #eef5ff }
+.note-results span { display: block; color: var(--warm) }
+.note-results [data-hit=true] span { color: #08784c }
 @media (max-width: 900px) {
-  .practice { margin:0 auto }
-  .practice-columns { display:flex; flex-direction:column; gap:6px }
-  .practice aside { order:-1 }
-  .practice aside:not([data-open=true]),.practice .instructions { display:none }
-  .practice aside > div + div { margin:0 0 8px }
-  .practice .options-toggle { display:flex }
-  .practice-heading { display:block; margin-bottom:4px }
-  .practice-heading ol { margin-top:10px }
-  .practice h1 { font-size:21px }
-  .practice-panel { padding:12px }
-  .note-display { margin-bottom:10px; font-size:12px }
-  .note-display strong { font-size:34px }
-  .tuning { font-size:16px }
-  .pitch-grid { height:clamp(164px,26dvh,276px) }
-  .practice-actions { margin:10px 0; gap:6px }
-  .practice-actions button,.transpose button { padding:7px; font-size:13px }
-  .practice-actions svg { display:none }
-  .practice-hint { font-size:13px; padding:8px 10px; gap:7px }
-  .plot-key { gap:10px; font-size:12px; margin:9px 0 }
-  .plot-key span::before { width:14px; margin-right:4px }
-  .note-results { grid-template-columns:repeat(5,1fr) }
-  .practice[data-phase="review"] .pitch-grid { height:clamp(118px,19dvh,208px) }
-  .practice[data-phase="review"] .practice-heading ol { display:none }
-  .practice[data-phase="review"] .practice-heading { margin-bottom:10px }
-  .practice[data-phase="review"] .note-results button { padding:4px 0 }
-  .practice-actions { position:sticky; bottom:calc(61px + max(.75rem,env(safe-area-inset-bottom))); background:#0d1420; padding:4px 0 }
-  .practice-columns:has(aside[data-open=true]) .practice-actions { position:static }
-
+  .practice { margin: 0 auto }
+  .practice-columns { display: flex; flex-direction: column; gap: 10px }
+  .practice aside { order: -1 }
+  .practice aside:not([data-open=true]),.practice .instructions { display: none }
+  .practice aside > div + div { margin: 0 0 8px }
+  .practice button.options-toggle { display: inline-flex; min-height: 38px; border-radius: 999px; padding: 0 13px; font-size: 13px }
+  .practice-heading { display: block; margin-bottom: 10px }
+  .practice-heading ol { margin-top: 10px }
+  .practice h1 { font-size: 23px }
+  .practice-panel { padding: 14px; border-radius: 19px }
+  .note-display { margin-bottom: 10px; font-size: 12px }
+  .note-display strong { font-size: 32px }
+  .tuning { font-size: 15px }
+  .pitch-grid { height: clamp(164px,26dvh,276px) }
+  .practice-controls-bar {
+    flex-direction: column-reverse; align-items: stretch; gap: 8px;
+    padding: 10px; border-radius: 17px; margin: 10px 0;
+  }
+  .transpose-seg { justify-content: space-between }
+  .transpose-seg button { flex: 1; min-height: 40px }
+  .practice-actions { margin-left: 0; gap: 6px; width: 100% }
+  .practice-actions button { flex: 1; min-width: 0; padding: 0 10px; font-size: 13px; min-height: 44px }
+  .practice-actions button.primary,.practice-actions button.stop { flex: 1.35; min-width: 0; padding: 0 12px }
+  .practice-actions svg { display: none }
+  .practice-hint { font-size: 12.5px; padding: 8px 10px; gap: 7px }
+  .plot-key { gap: 10px; font-size: 12px; margin: 9px 0 }
+  .plot-key span::before { width: 14px; margin-right: 4px }
+  .note-results { grid-template-columns: repeat(5,1fr) }
+  .practice[data-phase="review"] .pitch-grid { height: clamp(118px,19dvh,208px) }
+  .practice[data-phase="review"] .practice-heading ol { display: none }
+  .practice[data-phase="review"] .practice-heading { margin-bottom: 10px }
+  .practice[data-phase="review"] .note-results button { padding: 4px 0 }
 }
-@media (max-width:365px) {
-  .practice-actions button { padding:5px; font-size:12px }
-  .practice-panel { padding:9px }
-  .plot-key { gap:6px }
-  .note-display strong { font-size:28px }
-  .tuning { font-size:14px }
+@media (max-width: 365px) {
+  .practice-actions button { padding: 0 6px; font-size: 12px }
+  .practice-panel { padding: 11px }
+  .plot-key { gap: 6px }
+  .note-display strong { font-size: 27px }
+  .tuning { font-size: 14px }
 }

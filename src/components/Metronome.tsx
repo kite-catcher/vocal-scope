@@ -3,7 +3,6 @@ import { Volume2, VolumeX, Repeat } from 'lucide-react';
 import { pianoSynth } from '../audio/pianoSynth';
 
 export const Metronome: React.FC = () => {
-  // 独立节拍器状态
   const [metroOn, setMetroOn] = useState(false);
   const [metroBpm, setMetroBpm] = useState(90);
   const [metroBeats, setMetroBeats] = useState(4);
@@ -37,66 +36,71 @@ export const Metronome: React.FC = () => {
       if (metroRef.current !== null) window.clearInterval(metroRef.current);
     };
   }, [metroOn, metroBpm, metroBeats, metroMuted]);
+
   return (
-    <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2 mt-3">
-      <div className="flex items-center gap-1.5 text-xs font-medium text-sky-300">
-        <Repeat className="h-3.5 w-3.5" />
-        <span>节拍器</span>
+    <div className="mt-3 border-t border-[#eceef2] pt-3">
+      <div className="mb-2 flex items-center justify-between">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+          <Repeat className="h-3.5 w-3.5 text-brand" />
+          <span>节拍器</span>
+        </div>
+        <div className="flex items-center gap-1.5" aria-hidden="true">
+          {Array.from({ length: metroBeats }, (_, i) => i + 1).map((b) => (
+            <span
+              key={b}
+              className={`h-2 w-2 rounded-full transition ${
+                metroOn && activeBeat === b
+                  ? b === 1
+                    ? 'bg-brand scale-125'
+                    : 'bg-[#66a9ff]'
+                  : 'bg-[#d8dce5]'
+              }`}
+            />
+          ))}
+        </div>
       </div>
-      <div className="flex items-center gap-1">
-        {Array.from({ length: metroBeats }, (_, i) => i + 1).map((b) => (
-          <span
-            key={b}
-            className={`h-2.5 w-2.5 rounded-full transition ${
-              metroOn && activeBeat === b
-                ? b === 1
-                  ? 'bg-amber-400 shadow-[0_0_8px_#F59E0B]'
-                  : 'bg-sky-400 shadow-[0_0_8px_#38BDF8]'
-                : 'bg-overlay border border-border'
-            }`}
-          />
-        ))}
+      <div className="flex items-center gap-1.5">
+        <input
+          type="number"
+          aria-label="节拍器 BPM"
+          min={40}
+          max={200}
+          value={metroBpm}
+          onChange={(e) => setMetroBpm(Number(e.target.value))}
+          className="!min-h-9 !h-9 w-16 !rounded-[10px] !border-[#e2e4ec] !bg-[#f5f6f9] !px-2 text-center font-mono text-xs text-foreground outline-none tabular-nums"
+        />
+        <select
+          aria-label="拍号"
+          value={metroBeats}
+          onChange={(e) => setMetroBeats(Number(e.target.value))}
+          className="!min-h-9 !h-9 flex-1 !rounded-[10px] !border-[#e2e4ec] !bg-[#f5f6f9] !pl-2.5 text-xs text-foreground outline-none"
+        >
+          <option value={2}>2/4 拍</option>
+          <option value={3}>3/4 拍</option>
+          <option value={4}>4/4 拍</option>
+          <option value={6}>6/8 拍</option>
+        </select>
+        <button
+          type="button"
+          onClick={() => setMetroMuted((v) => !v)}
+          title={metroMuted ? '取消静音' : '静音节拍声'}
+          aria-label="切换节拍器声音"
+          className="!min-h-9 !h-9 !w-9 !min-w-9 shrink-0 !rounded-[10px] !border-[#e2e4ec] !bg-[#f5f6f9] !p-0 text-muted hover:text-foreground"
+        >
+          {metroMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+        </button>
+        <button
+          type="button"
+          onClick={() => setMetroOn((v) => !v)}
+          className={`!min-h-9 !h-9 shrink-0 !rounded-full !px-3.5 text-xs font-semibold transition ${
+            metroOn
+              ? '!border-transparent !bg-brand !text-white hover:!bg-[#005abd]'
+              : '!border-transparent !bg-[#e7f1ff] !text-[#0058c4] hover:!bg-[#d8e8ff]'
+          }`}
+        >
+          {metroOn ? '停拍' : '开拍'}
+        </button>
       </div>
-      <input
-        type="number"
-        aria-label="节拍器 BPM"
-        min={40}
-        max={200}
-        value={metroBpm}
-        onChange={(e) => setMetroBpm(Number(e.target.value))}
-        className="w-20 rounded-lg border border-border bg-overlay px-2 py-1 font-mono text-xs text-foreground outline-none"
-      />
-      <select
-        aria-label="拍号"
-        value={metroBeats}
-        onChange={(e) => setMetroBeats(Number(e.target.value))}
-        className="cursor-pointer rounded-lg border border-border bg-overlay px-1.5 py-1 text-xs text-foreground outline-none"
-      >
-        <option value={2}>2/4</option>
-        <option value={3}>3/4</option>
-        <option value={4}>4/4</option>
-        <option value={6}>6/8</option>
-      </select>
-      <button
-        type="button"
-        onClick={() => setMetroMuted((v) => !v)}
-        title={metroMuted ? '取消静音' : '静音节拍声'}
-        aria-label="切换节拍器声音"
-        className="cursor-pointer rounded-lg border border-border bg-overlay p-1.5 text-muted hover:text-foreground"
-      >
-        {metroMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-      </button>
-      <button
-        type="button"
-        onClick={() => setMetroOn((v) => !v)}
-        className={`cursor-pointer rounded-xl px-2.5 py-1 text-xs font-medium transition ${
-          metroOn
-            ? 'bg-sky-500/20 text-sky-300 border border-sky-400/50'
-            : 'bg-overlay text-muted border border-border hover:text-foreground'
-        }`}
-      >
-        {metroOn ? '停拍' : '开拍'}
-      </button>
     </div>
   );
 };

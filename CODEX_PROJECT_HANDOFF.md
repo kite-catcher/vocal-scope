@@ -1,301 +1,181 @@
-# 声域视界（VocalScope）项目交接入口
+# 声域视界（VocalScope）全项目系统审计与 Codex 接续开发总交付文档
 
-当前版本为 **v1.5.1**，本机项目位于 `D:\code\project\vocal-scope`。请先读 [v1.5.1 接续开发文档](CODEX_HANDOFF_v1.5.1.md) 和 [实测对照](VocalScope-v1.5.1-测试报告.md)。本地 Git 已保留 `v1.5.0` 与 `v1.5.1`，开发分支为 `release/v1.5.1`。
+> **接续状态（v1.5.2）**　已完成阶段 1，详见 [测试报告](VocalScope-v1.5.2-测试报告.md)。下文为 Gemini 在开发期间的审计快照。保留同一台临时模拟器用于阶段 2 的连续升级验证，验收结束后关闭。
 
-## 以下为 2026-12-25 的 v1.5.0 历史交接
-
-保留下文供查阅技术栈、模块职责、架构约束和当时的故障记录。其中的“当前版本”、非 Git 状态、行号、优先级和执行清单都以当时为准。接手时先核对新版文档中的修复情况，再决定是否重做。更早记录见 `CODEX_HANDOFF_v1.4.md`、`CODEX_HANDOFF_v1.5.md`。
-
----
-
-## 一、项目愿景与当前进展总览
-
-### 1.1 产品定位
-**声域视界（VocalScope，`com.vocalscope.app`）** 是一款**纯端侧、离线优先、零后端**的跨平台人声音高与声区检测练唱工具（对标“知唱音域音调仪”并强化声区可解释性与离线复盘），使用同一套 TypeScript / React 源码同时交付三种形态：
-1. **PC 本地 Web 应用**（`npm run serve:pc` / `start-pc.bat`）
-2. **手机局域网离线 PWA**（`npm run serve:lan` / `start-android-lan.bat`，HTTPS 自签名证书 + 终端二维码，安装到主屏幕后可完全离线运行）
-3. **Android 原生 APK**（Capacitor 7 打包，`./scripts/build-android.ps1` 本地构建或 GitHub Actions 云端自动构建）
-
-### 1.2 核心功能现状（截至 v1.5.0）
-- **实时检测（Monitor）**：60fps 钢琴卷帘（支持音名/首调简谱切换、琴键试听、拖拽/捏合缩放、单帧点选查参数）、音分偏离表、简洁/专业双模式、实时谐波谱（H1–H8）示波器、长音稳定度/颤音检测、稳定音域统计（`StableRange` 连续 9 帧 / 128 ms 窗口）。
-- **个人声区校准（Calibrate）**：支持**多音高同音成对校准**（底噪检测 → 同音同元音舒适真声 → 轻柔假声 → 可选个人混声 → 可选双次滑音换声区复核，接受上行+下行复核）、校准期临时底噪门限（`calibrationFloorDb`）、即时试唱与全局偏置微调（`registerBias`）。
-- **开声练习（Practice）**：内置 6 套音阶模进练习，采用“先听钢琴示范（不计分）→ 3 拍倒计时 → 独唱评分 → 逐音诊断（命中/偏高偏低/漏唱/过轻/低八度）+ 单音重练”防串扰流程，另提供耳机同步伴奏模式与独立节拍器。
-- **本地录制与存档复盘（Archive）**：录制按真实 WAV 采样点数计时、清屏/重置音域/切麦不丢原声；采用“IndexedDB `strict` 先落盘原声 → 独立临时离线 Worker 生成高清曲线”机制，首次落盘失败自动保留临时原声并弹出抢救横幅（重试保存 / 导出 WAV / 防关页提醒）；支持导入外部音频（`.wav/.mp3/.m4a/.ogg/.flac`）、倍速播放、AB 循环、5 ms 滑块重算、全曲声区分布报告、导出 WAV（Android 端走原生 SAF 插件）与 CSV。
-
-### 1.3 版本演进与当前实测基线
-- **v1.0 → v1.2**：搭建 `SwiftF0` ONNX + 物理声学特征 + 钢琴卷帘 + 校准/练习/存档基础闭环。
-- **v1.3 → v1.4.0**：修复录播时间轴错位、开声钢琴串扰、Android WebView 文件选择器被覆盖问题；引入 CCMUSIC 257 音定量评测（直接命中 `46.3% → 68.1%`，48 kHz `71.6%`）、同音成对校准、重复滑音校验与 `uncertain` 待确认态。
-- **v1.4.1 → v1.5.0（当前代码状态）**：
-  - **测试基线**：`npm test` 8 个测试文件 **47 条用例全部通过**（1.24s）；`tsc --noEmit` 0 错误。
-  - **包体基线**：`releases/VocalScope-v1.5.0-debug.apk` 体积 **9.03 MB**（较 v1.4.0 的 13.67 MB 瘦身 **34%**），构建脚本 `scripts/check-wasm.mjs` 强校验 `dist/` 仅存在单份 `ort/ort-wasm-simd-threaded.wasm`（14.16 MB 原始 / 4.30 MB 压缩）。
-  - **并发与渲染**：离线分析改为排队 + 独立临时 Worker（彻底消除 ONNX `Session already started` 并发崩溃）；`PitchRollCanvas` 暂停后按需渲染、复盘谐波示波器跟随播放头、缩略条底图与 CSS 播放头分离。
-  - **声学与存储**：24-tap Blackman-sinc 分数延时统一 48 kHz（44.1 kHz 实测 0.232 ms/帧，比 48 kHz 仅增耗 28%）、48–80 ms 低音自适应窗、8 kHz 限带 CPP + 宽带噪声补偿、3 采样连续平顶削波检测、多音高成对校准共存、IndexedDB `durability: 'strict'` + Android 原生 `WavWriterPlugin`。
-  - **评测数据**：CCMUSIC 257 音原采样率 `175 → 197`（76.7%）、48 kHz `184 → 199`（77.4%），跨采样率不一致 `49 → 17`；合成 20 dB 白噪 `room` `100 → 168/256`。
-  - **⚠️ 实测关键预警**：在真实 61 秒家用麦男声流行清唱《愿与愁》上，v1.5.0 出现了明显的**对 CCMUSIC 过拟合回归**（详见第四章 P0-1）。
+> **文档更新**：2026-12-26 15:55（Codex 限额中断后 → Gemini 完成全新统一 Logo、专业模式方案 A、全站四页 Apple HIG 视觉精修与双工作树全面审计终版）
+> **文档定位**：本文件为 **零前置上下文（Cold-Start）唯一权威交付入口**。无论新开任何 Codex 会话，通读本文档即可完整掌握双工作树现场、Gemini 全部改动逐文件清单、Apple UI 复用契约、全项目审计结论，以及从 `v1.5.2` 收尾发版 → `v1.5.3` 存储接线 → `v1.6.0-alpha` → `v1.6.0` → `v2.0.0` 的逐步执行计划。
+> **主工作树**：`D:\code\project\vocal-scope`（分支 `release/v1.5.2`，未提交工作区，Android 包名 `com.vocalscope.app`）
+> **并行存储工作树**：`D:\code\project\vocal-scope-storage153`（分支 `feature/storage153`，未提交工作区，基线 `c522522`）
+> **配套历史档案**：同目录 `VocalScope-v1.5.1-测试报告.md`、`CODEX_HANDOFF_v1.5.1.md`；另有未跟踪展示白皮书 `VocalScope-声域视界-项目全景介绍.pdf`（**严禁 `git add` 入库**）。
 
 ---
 
-## 二、完整技术栈与代码目录地图
+## 一、双工作树精确现场快照（动手前先核对）
 
-### 2.1 七层技术栈明细
+### 1.1 主工作树：`D:\code\project\vocal-scope`（分支 `release/v1.5.2`，Web 端已完成 100%，待安卓同步打包发版）
+- **Git 状态**：`main` 已快进对齐 `v1.5.1`（`c522522`）；当前处于 `release/v1.5.2`（`28` 个已修改文件，`+2535 / -1625` 行；`5` 个新增源码/测试文件；`1` 个未跟踪 PDF）。
+- **Codex 上一轮已高质量完成的基线改动**：
+  1. 浅色主题底座与高对比钢琴键盘（`src/components/pianoKeys.ts` + `pianoKeys.test.ts` 8 条单测；`scripts/patch-android-manifest.mjs` 浅色状态栏/导航栏）；
+  2. 多音高校准防误覆盖与完整 CRUD（`targetMidi` 槽位键 + 实测 `chestRef.midi` 声学距离 + `> 50¢` 重采拦截 + 右侧参考联动 + 单音删除与一次性撤销 + 覆盖二次确认 + `saveProfiles()` 写盘失败显式报错；含 6 条 `CalibrationView.test.tsx` + `profileStore.test.ts` + 26 条 `personalCalibration.test.ts`）；
+  3. 底噪检测防自锁（`src/audio/dsp/calibration.ts` `hasNoiseInterference()`：12 帧滑动窗 + 20% 静噪底座 + 音高起伏 + 相对响度 + HER/UHR 综合判定，无硬编码频率门槛）；
+  4. `VocalDashboard` 主标接入 `registerLabel(latestFrame, true)`；切 Tab 通过 `PracticeSnapshot` 保留开声练习参数与成绩。
+- **Gemini 本轮实施并全量验证的改动（详见第二章逐文件表）**：
+  - 全新统一 Apple 风格蓝宝石 Logo（Web SVG + 全出血 PWA PNG + Favicon + Android 15 份 `mipmap-*`）；
+  - 专业模式工具栏按「方案 A（Apple 分组设置卡片）」彻底重构并补 `MonitorView.test.tsx`；
+  - 全站四页 Apple HIG 控件大一统、天光氛围与静息态柔化、Logic Pro 内嵌立体琴键声学视窗、校准页去“框中框”细线分组与进阶折叠、开声练习居中控制岛与单行节拍器、存档复盘语音备忘录风播放器与 Apple 储存空间式堆叠声区占比条。
+- **当前现场实测门禁（2026-12-26 15:49 全绿）**：
+  - `npm.cmd test`：**14 个测试文件 / 91 条用例全部通过**（1.40s）
+  - `npm.cmd run build`（`tsc --noEmit && vite build && node scripts/check-wasm.mjs`）：退出码 **0**；单份 `ort-wasm-simd-threaded.wasm`（14.85 MB）；`dist/sw.js` 离线清单 15 项零重复
+  - `scripts/smoke-web.cjs`（Edge + Playwright 1440/390/360 全流程，含录播、WAV 206 续读、断网重载导入、重解析另存）：**PASS**
+  - 全站 12 屏双端截屏（`1440×900`、`390×844`）及 `360×800` 四页零横向溢出断言：**全部 PASS 并逐屏视觉复核**
+- **唯一待补产物**：`android/app/build/outputs/apk/debug/app-debug.apk`（生成于 14:47:51）早于 Gemini 本轮改动，**已过期**，须重跑 `npx cap sync android` 与 `./scripts/build-android.ps1`。
 
-| 层级 | 核心技术与版本 | 说明与约束 |
+### 1.2 并行存储工作树：`D:\code\project\vocal-scope-storage153`（分支 `feature/storage153`，完成度 ~55%）
+- **Git 状态**：基于 `v1.5.1`（`c522522`）拉出，修改 3 文件 + 新增 3 文件（均未提交）：
+  - 修改：`src/storage/recordingStore.ts`（+331/-40）、`src/storage/recordingStore.test.ts`、`scripts/WavWriterPlugin.java`（放行 `application/octet-stream` MIME 供安卓 SAF 导出 `.vsbackup`）
+  - 新增：`src/storage/recordingBackup.ts`（`.vsbackup` v1 二进制清单 + 4 MiB 分块 SHA-256 校验 + 严格 Schema 校验 + `sameAudio()` 逐字节去重）、`src/storage/recordingBackup.test.ts`、`scripts/smoke-storage.cjs`
+- **已通过验证**：`npm.cmd test`（11 文件 / 66 用例 PASS）；`scripts/smoke-storage.cjs --stress`（20×180s / 471 MB / 225,000 帧压测：`listMs 1.5 ms`、`backupMs 570 ms`、`restoreMs 874 ms`，v1 迁移、损坏回滚、引用计数回收、QuotaExceeded 中断回滚全部 PASS）。
+- **未完成阻断项（预期状态）**：`tsc --noEmit` 报 `src/App.tsx(115,21): Type 'RecordingMeta[]' is not assignable to type 'PracticeRecording[]'`，因前端 `App.tsx` / `ArchiveView.tsx` 尚未接入新三表 API，且尚未 Rebase 到 `v1.5.2`。
+
+### 1.3 后台空闲进程提醒
+- 上轮限额中断遗留无头 Android 模拟器进程：`emulator`（PID `33440`）与 `qemu-system-x86_64-headless`（PID `19404`）。Codex 可直接复用它验证 `v1.5.2` APK，验收完毕后请执行 `adb emu kill` 释放内存。
+
+---
+
+## 二、Gemini 本轮改动逐文件清单（Codex 合并/接线必读）
+
+> 下表列出 Gemini 在 `release/v1.5.2` 上直接修改或新增的全部文件，便于 Codex 准确把握现状并在 `v1.5.3` 接线时沿用同一套 Apple HIG 设计规范。
+
+| 文件路径 | 改动性质 | 核心改动内容 |
 | :--- | :--- | :--- |
-| **前端 UI 与状态** | React `19.1.1` · TypeScript `5.9.2`（`strict` / `ES2022`）· Tailwind CSS `3.4.17` · `lucide-react` `0.542.0` | 无 Redux/Zustand/Router；高频音频帧走 `useRef`，UI 文本节流 ~18fps |
-| **可视化** | 原生 HTML5 Canvas 2D · 轻量 SVG | 零外部图表库；`PitchRollCanvas` 独立渲染，`ExerciseChart` 用 SVG |
-| **音频与线程** | Web Audio API（`AudioWorklet` + `ScriptProcessorNode` 降级）· ES Module Web Worker | 512 采样/块（~10.7ms）Transferable；实时常驻 Worker + 离线临时 Worker |
-| **AI 推理与 DSP** | `SwiftF0`（135 KB ONNX）· `onnxruntime-web` `1.22.0`（纯 WASM 单线程 SIMD）· 零依赖自研 TS DSP | `numThreads = 1, proxy = false`（免 COOP/COEP 响应头，全端通用）；异常降级手写 `YIN` |
-| **存储与原生桥接** | `localStorage` · IndexedDB（`idb` `8.0.3`，`strict`）· 自研 Android Java 插件 `WavWriterPlugin` | 录音 Blob + 帧存 IndexedDB；Android 用 SAF `ACTION_CREATE_DOCUMENT` 分块写文件 |
-| **构建与跨端** | Vite `7.1.4` · `vite-plugin-pwa` `1.0.3` · Capacitor 7（`android 7.6.11` / `core,cli ^7.4.3`）· Gradle `8.11.1` / JDK 21 / SDK `23..35` | `dist/` 单 WASM 强校验；原生环境注销 PWA SW；内置 OpenSSL HTTPS 服务 |
-| **测试与 CI** | Vitest `3.2.4` · `jsdom` `26.1.0` · GitHub Actions | 47 条单测 + CCMUSIC 离线基准脚本 + 云端自动打 Debug APK |
-
-> **开源许可红线**：全部核心依赖与 `SwiftF0` 模型均为 **MIT 协议**（见 `THIRD_PARTY_LICENSES.md`）。后续严禁引入 AGPL（如 Ultralytics）或 GPL 传染性许可组件。
-
-### 2.2 运行时数据流拓扑
-
-```text
-[麦克风] ──► AudioWorklet (512 采样/块, ~10.7ms, Transferable)
-                 │
-                 ▼
-         主线程 VocalAudioEngine (src/audio/audioEngine.ts)
-          ├─► 实时 PCM 录制缓冲 ──► 停录 encodeWavMono16 ──► IndexedDB (strict 先落盘)
-          │                                                      │
-          │                                                      ▼
-          │                                            offlineQueue 串行队列
-          │                                            独立临时 Worker (SwiftF0 批处理 + 48kHz 声学) ──► terminate()
-          │
-          └─► 常驻实时 Worker (src/audio/workers/pitchWorker.ts)
-               ├─► 4阶 Butterworth 降采样 16kHz ──► ORT-Web WASM (SwiftF0 135KB) ──► F0 + 置信度
-               └─► 原生采样率对齐窗 ──► 24-tap Sinc 48kHz ──► 4096 FFT/倒谱 ──► RegisterClassifier
-                                                                                │
-                                                                                ▼
-                                                                 主线程 framesRef (绕过 React 渲染)
-                                                                  ├─► PitchRollCanvas (Canvas 2D)
-                                                                  └─► React HUD (~18fps 节流)
-```
-
-### 2.3 代码目录与核心文件职责速查
-
-```text
-D:\code\project\vocal-scope\
-├── package.json / vite.config.ts / tsconfig.json / tailwind.config.js / capacitor.config.ts
-├── public/
-│   ├── models/swiftf0.onnx                 # 135 KB MIT 基频模型
-│   ├── ort/ort-wasm-simd-threaded.{wasm,mjs} # ORT-Web 纯 WASM 运行时（单份）
-│   └── worklets/vocal-processor.js         # 512 点单声道 AudioWorklet 采集器
-├── scripts/
-│   ├── prepare-assets.mjs                  # 从 node_modules 复制最小 ORT WASM 集到 public/ort/
-│   ├── check-wasm.mjs                      # npm run build 门禁：强校验 dist/ 仅含单份匹配 WASM
-│   ├── patch-android-manifest.mjs          # 注入录音权限、同步版本号、Android 15 深色栏、注册 WavWriterPlugin
-│   ├── WavWriterPlugin.java                # Android 原生 SAF 文件分块导出插件源码
-│   ├── build-android.ps1                   # 本机全流程测试 + 构建 + 校验 APK 脚本
-│   ├── serve.mjs                           # PC HTTP / 局域网 OpenSSL 自签名 HTTPS + 二维码服务
-│   └── benchmark-register.ts               # CCMUSIC 单音离线评估脚手架（支持 48000 与 room 参数）
-├── src/
-│   ├── App.tsx                             # 顶层状态、Tab 切换、录播/保存/unsaved 抢救、快捷键
-│   ├── audio/
-│   │   ├── types.ts                        # 全量数据结构（PitchFrame/AcousticFeatures/CalibrationProfile 等）
-│   │   ├── audioEngine.ts                  # 麦克风采集、录音、guide 屏蔽窗、独立离线 Worker 队列
-│   │   ├── workers/pitchWorker.ts          # 实时流推理 + 离线批处理分析 Worker
-│   │   ├── session.ts                      # nativeSample、captureGate/fileGate/reviewGate、archiveDuration、frameAt 二分查帧
-│   │   ├── pianoSynth.ts                   # Web Audio 电钢琴（独立 guideGain）与节拍器合成
-│   │   ├── practice.ts / musicTheory.ts    # 6 套开声曲目、目标导轨生成、音名/首调简谱换算
-│   │   ├── wavEncoder.ts                   # 手写 16-bit PCM WAV 编码器
-│   │   └── dsp/
-│   │       ├── fft.ts                      # 零依赖基-2 Cooley-Tukey RealFFT + 实数倒谱 IFFT
-│   │       ├── resampler.ts                # 4 阶 Butterworth 抗混叠流式/离线降采样（→ 16 kHz）
-│   │       ├── vocalAcoustics.ts           # 48 kHz 分数延时统一、H1-H2/HER/UHR/Tilt/Alpha/HNR/8kHz CPP/削波
-│   │       ├── registerClassifier.ts       # 多特征声区分类器、多音高个人参考投影、buildCalibrationFromSamples
-│   │       ├── calibration.ts              # 连续稳态取样 calibrationRun、上下行滑音换声点检测 slideTransition
-│   │       ├── stableRange.ts              # 9 帧 / 128 ms 稳定音域统计器
-│   │       ├── scoreNote.ts                # 开声跟唱中间 60% 窗逐音评估（hit/miss/quiet/silent/unclear/missing）
-│   │       ├── vibratoAnalyzer.ts          # 颤音速率/幅度与长音稳定度分析
-│   │       └── yinFallback.ts              # SwiftF0 不可用时的纯 TS YIN 基频降级算法
-│   ├── components/
-│   │   ├── MonitorView.tsx                 # 实时检测页（简洁/专业模式切换、音分表、工具条）
-│   │   ├── VocalDashboard.tsx              # 专业模式右侧仪表盘（胸头倾向条、闭合/气声、底层参数折叠卡）
-│   │   ├── PitchRollCanvas.tsx             # 60fps/按需渲染钢琴卷帘 + 谐波示波器 + 手势交互
-│   │   ├── CalibrationView.tsx             # 多音高分步校准向导 + 试唱微调 + 声学指纹面板
-│   │   ├── PracticeControls.tsx / ExerciseChart.tsx / Metronome.tsx # 开声练习与节拍器
-│   │   └── ArchiveView.tsx                 # 音频导入、列表、逐帧复盘、缩略导览条、5ms 精调与报告
-│   ├── storage/
-│   │   ├── profileStore.ts                 # localStorage 档案与设置读写
-│   │   └── recordingStore.ts               # IndexedDB 存取（durability: strict）、报告统计、CSV/WAV 导出
-│   └── audio/__tests__/ & storage/recordingStore.test.ts # 8 个测试文件（47 条单测）
-├── releases/                               # 本机构建产出的 debug APK（建议加入 .gitignore）
-└── .github/workflows/build-android-apk.yml # 云端自动构建 Debug APK 工作流
-```
+| `scripts/generate-icons.mjs` + `public/icons/*` + `public/favicon.ico` + `android/.../mipmap-*` | 重写 & 全量生成 | 统一全新 Apple 风格蓝宝石 Logo（纵深渐变 + 左上镜面光晕 + 3 条音高标尺线 + 胸声暖金至头声莹白的实时上扬旋律弧 + 终点锁音光点）。Web SVG 带圆角，PWA/iOS PNG 全出血（`corner=0`），已同步刷新 Android 全套 15 份 `mipmap-*`。 |
+| `index.html` | 微调 | 修复浅色主题文本选中高亮（`selection:bg-brand/15 selection:text-foreground`），消除浅青选中后文字发白。 |
+| `src/audio/types.ts` | 调整 | 柔化 `REGISTER_META` 全部声区徽章浅色纸面底色（`/12` 底 + `/25` 边框）；将 `unvoiced` 从暗灰 `bg-slate-700/30` 改为 `bg-overlay border-border text-muted`。 |
+| `src/index.css` | 深度扩展 | ① 苹果天光背景渐变、多层微阴影 `--sheet`、`--secondary: #6e6e73`、`--tertiary: #86868b`；② 68px 毛玻璃顶栏 + `rgba(118,118,128,.11)` 分段槽；③ 全局统一 Apple 细轨白钮滑块（`.app-main input[type=range]`）、全局 Apple 细箭头下拉框（`.app-main select`）、`.ios-switch` / `.ios-switch-sm`、`.page-header`；④ 专业模式 `.pro-settings` 分组卡片（移动端折叠摘要 + 桌面 3×3 双栏）；⑤ 音准尺静息去饱和（`.meter-tune[data-idle=true]`）、移动端 `.meter` 2×2 十字细线；⑥ `.roll-shell` / `.roll-stage` 内嵌圆角声学画框；⑦ `.app-controls[data-passive=true]` 非监控页顶栏自动让焦；⑧ 移动端 `.saved-toast` 顶部居中毛玻璃胶囊。 |
+| `src/App.tsx` | 交互精修 | 为 `.app-controls` 添加 `data-passive={tab !== 'monitor' && !isListening && !isRecording}`；录音保存 Toast 改为移动端顶栏下方居中胶囊（不遮压画布坐标轴）且在 `tab === 'archive'` 时自动隐藏。 |
+| `src/components/MonitorView.tsx` | 方案 A 重构 | 移除原 `flex-wrap` 散落彩色胶囊工具栏，重构为 `<section className="pro-settings">`（移动端默认折叠单行摘要栏、展开为 iOS 分组列表；桌面端自动展开为 3×3 对称双栏）；为 `.meter-note` / `.meter-tune` / `.meter-register` / `.meter-range` 增加 `data-idle` 静息态柔化。 |
+| `src/components/MonitorView.test.tsx` | **新增测试** | 新增 2 条 Vitest + jsdom 交互单测，覆盖专业模式默认折叠、摘要联动、双 iOS Switch、`音名 C4 / 简谱 1` 分段控件与首调调号动态显隐、声部切换与简洁模式隐藏逻辑。 |
+| `src/components/VocalDashboard.tsx` | 对比度修复 | 修复 `:84` 光谱条纯白隐身游标（改为 `bg-foreground ring-2 ring-white shadow-sm`）与 `:237` 不可见白边框（改为 `border-brand/45 bg-[#eef5ff]`）；去除彩虹杂色小图标；修顺 `闭合倾向` / `气声程度` 间距与去校准蓝色胶囊。 |
+| `src/components/PitchRollCanvas.tsx` | 视窗与琴键升级 | 外层改 `.roll-shell` + `.roll-stage` 内嵌圆角暗夜蓝宝石视窗；画布底色升级暗夜蓝宝石纵向渐变；象牙白琴键向右投射 8px 柔和立体阴影，黑键增加顶部微反光倒角；`上限 / 下限` 标签加半透明底衬防曲线穿字；离线模式下 `w < 480` 自动隐藏右下角谐波谱避免小屏遮挡曲线，且无声文案区分实时「等待发声」与离线「当前帧无声」（**严格保留 `PIANO_WIDTH = 59` 与 `fillText` X=52 供 E2E 校验**）。 |
+| `src/components/CalibrationView.tsx` | 去框中框重构 | 补齐 `.page-header` 无框页面 H1；左栏彻底取消 7 个嵌套灰框，重构为 iOS 序号圆标 + 细线分组列表（核心 1–3 步直出，进阶 4–6 步默认折叠收纳，使桌面首屏同时展示「试唱与微调」）；修复 390px 滑块标签断行崩坏；禁用主按钮改标准苹果浅灰；右栏声部预设改无框浅灰浮卡 + 选中态纯白蓝环；声学参考表改柔和色点表头并补齐 `换声区来源：` 冒号。 |
+| `src/components/PracticeControls.tsx` + `src/components/practice.css` + `src/components/Metronome.tsx` | 布局与控件升级 | 补齐统一 H1 与无框 Apple 分段进度；桌面端将 700px 拉宽蓝条与相距 800px 的移调按钮收束为底部居中浮动控制岛（`.practice-controls-bar` + `.transpose-seg`）；`耳机模式` 原生 Checkbox 换为 `.ios-switch-sm`；右栏将 `练习设置` 上提至首位；`Metronome` 重做为单行对齐 36px Apple 控制条（不再触底裁切）；`pitch-grid` 同步暗夜蓝宝石渐变；静息态 `—` 柔化降噪；修复桌面端 `.options-toggle` 优先级不泄露。 |
+| `src/components/ArchiveView.tsx` | 全页重构 | 列表页补齐 `.page-header`、改横向精炼导入条、苹果蓝 `逐帧复盘` 胶囊、纤细 6px 声区条、卡片微悬浮反馈，清除 `IndexedDB` 技术黑话；详情页拆为干净的两层导航头（返回 + 标题 + 胶囊按钮行 / 细线分隔的双 iOS Switch 重解析选项行）、语音备忘录风实心蓝播放器、去除玫红标题与软盘图标、修复光谱隐身游标与术语统一（`气声程度`）、用 Apple 储存空间式堆叠占比横条替代 `2+2+1` 畸形零值五格，并将柱状图 `maxTotal` 提炼至 `.map()` 之外。 |
 
 ---
 
-## 三、必须守护的架构红线（Must-Keep Invariants）
+## 三、UI 规范与自动化测试防破坏契约（`v1.5.3` 接线必守）
 
-后续任何修改都**不得破坏**以下 8 条已验证契约：
+Codex 后续在 `ArchiveView.tsx`、`App.tsx` 等处接入 `v1.5.3` 存储/备份 UI 时，请严格遵守以下约定，避免视觉回退或触发测试失败：
 
-1. **原声优先持久化与失败抢救**：`finishRecording()` → `persistTake()` 必须先用 `durability: 'strict'` 落盘原始 WAV，失败时保留 `unsaved` 临时原声供重试或导出，再从零离线分析曲线；清屏、重置音域、换麦不得丢失录制音频；录音时长以真实样本为准（`nativeSample` 累计取整无 44.1 kHz 漂移）。
-2. **实时与离线推理物理隔离**：`analyzeAudioFile()` 走串行队列与独立临时 Worker（结束后 `terminate()`），严禁让实时流和离线批处理并发共享同一个 `ort.InferenceSession`。
-3. **单份 WASM 强约束**：`npm run build` 必须维持 `scripts/check-wasm.mjs` 通过，确保 `dist/` 与 APK 内仅含 `ort/ort-wasm-simd-threaded.wasm` 一份。
-4. **开声练习零串扰**：默认先听钢琴示范（不评分）→ 3 拍倒计时 → 独唱评分；示范期间的音频帧必须由 `vocalAudioEngine.inGuide()` 屏蔽，不得进入 `StableRange` 与评分窗。
-5. **Android WebView 原生能力完整**：**严禁恢复覆盖 Capacitor `BridgeWebChromeClient` 的自定义匿名 `WebChromeClient`**（曾导致安卓 `<input type="file">` 音频导入彻底失效）；原生平台禁用 PWA Service Worker；重建 `android/` 后务必先执行 `scripts/patch-android-manifest.mjs` 再 `cap sync android`。
-6. **稳定音域口径统一**：实时检测、存档摘要与高/低音定位帧三处必须共用 `StableRange`（连续 9 帧 / 128 ms 窗口）。
-7. **校准质量与认识论诚实**：样本不足、差异过小、音高飘移或滑音不一致时绝不覆盖原档案；不在缺少个人参考时将过渡音色包装为“已确认混声”；不篡改既有音域边界。
-8. **开源许可与磁盘洁净**：只使用 MIT/Apache-2.0/BSD 依赖；本机所有新增依赖、虚拟环境、工具与缓存一律放 `D:\code`，严禁写入 C 盘。
-
----
-
-## 四、本机开发环境与 Windows/Android 防踩坑备忘
-
-- **工具链路径（全在 D 盘）**：
-  - Node 24：`D:\code\node24`（**不在系统 PATH**，每次 PowerShell 需先 `$env:PATH = "D:\code\node24;$env:PATH"`，调用 `node.exe` / `npm.cmd`）
-  - Python 3.13：`D:\code\Python313`（本机另有已配好的 PyTorch `cu130` 环境与 **RTX 5070 Ti / Blackwell `sm_120`** GPU，适合训练轻量端侧声区模型；注意 CUDA ≤ 12.6 不支持 `sm_120`，必须用 `cu128+` / `cu130`）
-  - Git / OpenSSL：`D:\code\Git`（`D:\code\Git\usr\bin\openssl.exe`）
-  - Android 工具链：`D:\code\tools\android-env.ps1`（JDK 21、Android SDK 35、Gradle `D:\code\tools\gradle-8.11.1`）
-  - PyPI 镜像：仅使用腾讯云 `https://mirrors.cloud.tencent.com/pypi/simple/`（清华源本机不可达，阿里云滞后）
-- **常用验证命令（在 `D:\code\project\vocal-scope` 下执行）**：
-  ```powershell
-  $env:PATH = "D:\code\node24;$env:PATH"
-  npm.cmd test                       # 运行全部 47 条单测
-  npm.cmd run build                  # tsc --noEmit + vite build + check-wasm.mjs
-  ./scripts/build-android.ps1        # 全量测试 + Web 构建 + Android 同步 + Debug APK + apksigner 校验
-  # CCMUSIC 离线评估（如需复跑）：
-  .\node_modules\.bin\vite-node.cmd scripts/benchmark-register.ts <样本目录> <新报告.json> 48000 room
-  ```
-- **Windows / Shell 注意事项**：
-  - PowerShell 查找可执行文件用 `where.exe` 或 `Get-Command -All`（勿用 `where`）；
-  - 访问国际站点的 `curl` 命令需加 `--ssl-no-revoke`；
-  - 项目目录目前尚未初始化 `.git`，如后续建库提交前务必先在 `.gitignore` 中补充 `releases/`。
+1. **视觉控件复用约定**：
+   - 新增开关一律用 `<button type="button" role="switch" aria-checked={...} className="ios-switch ios-switch-sm">`（禁止回退原生 Checkbox）；
+   - 新增 `<select>` 与 `<input type="range">` 放在 `.app-main` 内即自动继承 Apple 细箭头下拉与细轨白钮滑块样式；
+   - 新增存储空间/备份恢复区域放在 `ArchiveView` 列表页导入条下方或顶部双卡布局中，使用 `rounded-2xl border border-border bg-card`、浅蓝 Tinted 胶囊（`bg-[#e7f1ff] text-[#0058c4]`）与克制预警条，严禁引入玫红/荧光绿大色块或向用户暴露 `IndexedDB` 字样。
+2. **关键 E2E / 单测 DOM 契约（禁止破坏）**：
+   - `scripts/smoke-web.cjs` 依赖：
+     - 录音列表卡片内 `<h3>{rec.title}</h3>` 的祖父级容器（`.locator('..').locator('..')`）必须同时包含精确名称按钮 `逐帧复盘`；
+     - 复盘详情内 `<h2>{activeRec.title}</h2>` 的直接父容器内文本必须包含 `稳定音域 <Low> – <High>`；
+     - 按钮精确名称保持不变：`录制当前练唱`、`停止并保存录音`、`清空音高曲线`、`重置音域`、`停止检测`、`存档与复盘`、`逐帧复盘`、`返回列表`、`播放录音`、`导出 WAV`、`导出 CSV`、`实时检测`、`专业模式`、`返回简洁模式`、`校准与音域`、`开声练习`、`重解析并另存`（`重解析并另存` 需在进入详情页后直接可见可点，勿藏入默认折叠面板）；
+     - `PitchRollCanvas` 白键 `fillText` 的 X 坐标保持 `PIANO_WIDTH - 7 = 52`。
+   - `CalibrationView.test.tsx` 依赖：核心步骤 2、3 必须默认展开可见（`2. 舒适真声采集`、`3. 轻柔假声采集`），`[aria-label="个人声学参考"]` 与 `input[aria-label="真假声判定微调"]` 保持不变。
 
 ---
 
-## 五、当前已定位问题全量清单（P0 → P1 → P2，附精确源码位置与实测数据）
+## 四、剩余架构审计与技术债清单
 
-### 【P0-1 — 严重声学回归（实测证实）】默认模式下真实流行清唱大面积误判为假声与 `待确认`
-
-- **实测对照证据**：使用同一段 61.0 秒 48 kHz 真实家用麦男声清唱《愿与愁》（默认男声预设，`gateDb = -54`）分别跑 v1.4.0 与 v1.5.0：
-
-| 指标（《愿与愁》48 kHz 实录，默认男声预设） | v1.4.0 | v1.5.0 | 变化 |
-| :--- | ---: | ---: | :--- |
-| 有声总帧数 | 2,566 | 2,567 | 持平 |
-| 全曲 `待确认 (uncertain)` 占比 | 1,011 (**39.4%**) | 1,371 (**53.4%**) | **+14.0%（明显恶化）** |
-| 低音区（`< Bb3`，2,091 帧，占全曲 81.5%）`待确认` 占比 | 986 (**47.2%**) | 1,313 (**62.8%**) | **+15.6%（恶化）** |
-| 全曲 `falsetto` 帧数（占比） | 1,228 (**47.9%**) | 1,527 (**59.5%**) | **+11.6%（严重偏假声）** |
-| 低音区（`< Bb3` 男声主歌真声段）`falsetto` / `chest` | 792 / 296 | **1,076 (51.5%) / 322 (15.4%)** | 低音真声半数以上错判为假声 |
-| 中音区（`Bb3–E4`，476 帧）分布 & `medChestR` | 436 假 / 38 气 / 2 混（0.27） | **451 假 / 25 气 / 0 真 / 0 混（0.19）** | 胸声倾向坍缩，仅 12.2% 待确认（高自信错判） |
-| 实测声学中位数 `medCPP` / `medHNR` / `medNoiseRatioDb` | 0.59 / 13.0 dB / — | **0.49** / 13.4 dB / **-46.9 dB** | `noiseImpact = 0.00` 完全未触发 |
-
-- **源码定位**：`src/audio/dsp/vocalAcoustics.ts:270-288`、`src/audio/dsp/registerClassifier.ts:311-313, 392-400, 448-452`。
-- **根因机制**：
-  1. `vocalAcoustics.ts:272-273` 将 48 kHz 下 8–24 kHz（2/3 频点）清零后再做 IFFT，压低了真实人声 `cppDb` 尺度（流行清唱中位数仅 `0.45–0.69`）；
-  2. `registerClassifier.ts:395-398` 对男声设了 `center = 1.2`、斜率 `* 7`、权重高达 **`0.55`**（向 CCMUSIC 专业干声棚过拟合）。当真实流行唱法 `CPP = 0.49` 时，`sigmoid((0.49 - 1.2) * 7) = 0.0069`，以 55% 权重碾压了 `HER/H1-H2/UHR/Tilt` 四个谐波特征；
-  3. `noiseRatioDb`（5–8 kHz 功率比）只对合成 `room()` 的平坦白噪声生效；真实家用麦和人声存在自然高频滚降（实测 `-46.9 dB`），导致 `noiseImpact = 0`，降权与中心下移完全不触发；
-  4. 新增 `weakEvidence = limited && weight < 0.3 && |chestRatio - 0.5| < 0.14` 覆盖了整整 28% 的中间区间，在《愿与愁》上单独额外贡献 431 帧 `待确认`。
-- **修复建议**：
-  1. 回调限带 `cppWeight` 上限至 `0.28–0.35`、斜率放缓至 `* 3.5–4.5`，修正 8 kHz 限带倒谱有效带宽缩放，避免单一倒谱一票否决谐波组特征；
-  2. 不再仅靠 5–8 kHz 白噪声检测房间影响——当高频滚降（`noiseRatioDb < -35 dB`）且 `hnrDb` 落入轻混响区间（`8–16 dB`）时同步平滑降权 `cppWeight`；
-  3. 取消用 `weakEvidence` 覆盖主徽章为 `待确认`（改为下调 `confidence` 数值）；
-  4. 在 `scripts/benchmark-register.ts` 新增**无平坦白噪的真实房间反射 + 高频滚降（~5 kHz LPF）**回归场景及低音流行真声防坍缩单测。
-
-### 【P0-2 — React 生命周期时序 Bug】`ArchiveView` 打开/切换录音时 `fitSignal` 读取陈旧 `framesRef.current`
-- **源码定位**：`src/components/ArchiveView.tsx:100-143`、`src/components/PitchRollCanvas.tsx:73-77, 97-113`。
-- **根因**：React 先执行子组件 `useEffect` 再执行父组件 `useEffect`。打开或切换录音时，`PitchRollCanvas` 的 `useEffect([fitSignal, framesRef])` 先于 `ArchiveView` 的 `framesRef.current = previewFrames` 运行，读到的是空数组 `[]` 或上一首录音的旧帧，导致纵轴自动贴合本曲音域失效。
-- **修复建议**：在 `ArchiveView.tsx` 中紧接 `previewFrames` 的 `useMemo` 之后同步赋值 `framesRef.current = previewFrames`（或为离线模式透传只读帧 prop / `framesVersion`）。
-
-### 【P1-1 — Android 导出不完整与 SAF 兼容隐患】
-- **源码定位**：`src/storage/recordingStore.ts:187-266`、`scripts/WavWriterPlugin.java:21-91`、`src/components/ArchiveView.tsx:582, 1032`。
-- **问题**：
-  1. Android 端 `exportRecordingCsv()`（第 238 行）仍走 WebView 无效的 `blob:` 下载，APK 内点击「导出 CSV」静默无反应；
-  2. `WavWriterPlugin.java:50` 写死 `openOutputStream(uri, "wt")`，部分 OEM/云盘 SAF Provider 仅支持 `"w"` 会抛异常；
-  3. `ArchiveView` 导出按钮缺防连点禁用态，双击会触发插件报错 `请先完成当前导出`；`WavWriterPlugin.handleOnDestroy()` 未重置 `choosing = false`。
-- **修复建议**：给 `WavWriterPlugin.choose` 增加可选 `mimeType` 参数（默认 `"audio/wav"`，CSV 传 `"text/csv"`）统一支持 WAV & CSV 双格式原生导出；`openOutputStream` 增加 `"wt"` → `"w"` 降级；补齐 `choosing = false` 清理与前端 `exporting` 状态。
-
-### 【P1-2 — 主界面徽章逻辑吞没与死代码】
-- **源码定位**：`src/audio/dsp/registerClassifier.ts:450`、`src/components/MonitorView.tsx:127-130`、`src/components/ArchiveView.tsx:683`、`src/components/CalibrationView.tsx:522`。
-- **问题**：v1.5.0 将 `breathy` 并入 `uncertain`，而三处 UI 均优先判断 `register.uncertain ? '待确认' : ...`，导致「气声」永远显示为「待确认」，`MonitorView.tsx:129` 的 `breathy`/`strong_mix`/`light_mix` 映射变为不可达死代码。
-- **修复建议**：区分“硬不可信（削波/背景掩盖/低置信度 → 待确认）”与“可辨识的气声倾向（主标签显示 `气声倾向`，副标保留 `声区待确认`）”，并清理不可达分支。
-
-### 【P1-3 — 离线 Worker 初始化竞态误杀 YIN 降级】
-- **源码定位**：`src/audio/audioEngine.ts:60, 390-393`、`src/audio/workers/pitchWorker.ts:336, 437`。
-- **问题**：`engineName` 初始值硬编码为 `'swiftf0'`；若不支持 WASM 的环境在实时 Worker 回报 `ready: yin` 前发起离线导入，第 390 行 `if (data.error && this.engineName === 'swiftf0')` 会误杀离线 YIN 降级直接报错。同时建议在 `pitchWorker.ts` 内部补一把轻锁做纵深防御。
-- **修复建议**：记录 `realtimeReadyEngine: PitchEngineName | null = null`，仅当实时引擎已确认处于 `'swiftf0'` 时才把离线降级视为异常。
-
-### 【P1-4 — 多音高校准 UI 错位、缺单点删除与偏吵房间 Step 1 自锁】
-- **源码定位**：`src/components/CalibrationView.tsx:161, 314-327, 582-625`、`src/audio/dsp/registerClassifier.ts:403-419`。
-- **问题**：
-  1. 右侧「个人声学参考」只显示最后一次校准的音高，点击左侧其他已校准音高 chip 时右侧不切换，易让用户误以为旧参考丢失；
-  2. 缺少单独删除某个已校准音高的按钮（只能点「恢复预设」全部清空）；
-  3. 第 1 步底噪检测（第 161 行）只要任意 1 帧 `voiced` 即中止，风扇/空调 100/120 Hz 嗡声在未抬高门限前易触发自锁；
-  4. 单点校准用户唱超过参考音 `±12` 半音时权重直接归零，落回未校准默认模型。
-- **修复建议**：右侧参考卡片随当前选中 `target` 展示对应参考组并支持单音删除；Step 1 改为仅在连续 ≥ 8 帧明显人声（`voiced && loudnessDb > -38 && frequencyHz >= 110`）时中断；远音区保留与音高弱相关的低权重保底或提示补校第二参考音。
-
-### 【P1-5 — IndexedDB 仍为 v1 全量载入架构与重解析 WAV 冗余拷贝】
-- **源码定位**：`src/storage/recordingStore.ts:167-172`、`src/components/ArchiveView.tsx:273-309`。
-- **问题**：`listRecordings()` 每次全量反序列化全部录音的 `audioBlob`（5.76 MB/分钟）与完整 `frames[]` 并全部重跑 `summarizeFrames()`；每次「重解析并另存」完整克隆整份 WAV Blob，高频使用「用当前校准重解析」会迅速耗尽移动端配额。
-- **修复建议**：升级 IndexedDB Schema v2，拆分为 `recordings_meta`、`recordings_frames`、`recordings_audio` 三表（列表仅读 meta，复盘惰性加载，重解析按 `audioId` 引用计数共享 WAV，附 v1→v2 无损自动迁移与空间用量显示）。
-
-### 【P2 — 前端微性能、移动端触控与构建卫生尾项】
-1. **`PitchRollCanvas` 与 `ArchiveView` 微性能**：`PitchRollCanvas.tsx:557` 仍把 `profile` 放在主 `useEffect` 依赖数组，拖动复盘滑块每步重建 `ResizeObserver`（应将 `profile/keyRoot/useSolfege/showHarmonics` 全部移入 `renderPropsRef`）；`ArchiveView.tsx:216-232, 825` 播放期 60fps 触发整页 1063 行重渲染且 `maxTotal` 在 `.map()` 内重复计算（应把报告区抽为 `React.memo` 并将 `maxTotal` 移出循环）。
-2. **`MonitorView.tsx` 移动端触控高度**：第 148–153 行「重置音域」「专业模式」缺纵向 padding（补 `py-2 min-h-[40px]`），第 235 行门限 `<select>` 补 `py-1`。
-3. **顶栏保护与练习体验**：`App.tsx:476`「开始检测」补 `disabled={starting || saving}`；`App.tsx:571-574` 切 Tab 卸载 `PracticeControls` 会丢练习选曲/调号/复盘结果；可增配实时延迟档位（3 帧 / 48 ms vs 6 帧 / 96 ms）与倒计时可选轻拍提示音。
-4. **工程卫生**：
-   - 对齐 `package.json` 中 `@capacitor/android`（`7.6.11`）与 `@capacitor/core`/`@capacitor/cli`（`^7.4.3`）；
-   - 去重 `vite.config.ts:11, 38` 中 `includeAssets` 与 `workbox.globPatterns` 重叠导致的 `dist/sw.js` 重复预缓存条目；
-   - `.gitignore` 追加 `releases/`（防止约 18 MB APK 二进制包误入库）；
-   - 补齐 `public/favicon.ico` 消除 Playwright 日志中的 `/favicon.ico 404`。
+1. **`release/v1.5.2` 剩余唯一任务（P1）**：重同步并构建 Android APK（包含全新蓝宝石 Logo 与全站 Apple HIG UI），在 API 35 模拟器验证后归档发布并合并 `main`。
+2. **`feature/storage153`（`v1.5.3`）待办（P0–P1）**：
+   - **【P0】先合并 `v1.5.2` 再 Rebase `feature/storage153`**：`storage153` 仅改了 `src/storage/*` 和 `scripts/WavWriterPlugin.java`，先合并 `v1.5.2` 再 `git rebase main` 冲突极小；
+   - **【P0】前端三表与备份恢复接线**：`App.tsx` 切为 `RecordingMeta[]` 并透传存储统计/备份/恢复回调（复用 `exportTake` 互斥锁）；`ArchiveView.tsx` 列表仅用轻量 `RecordingMeta`、点击复盘懒加载 `loadRecording(id)` + `loadAudio(audioId)`（带加载态、竞态丢弃守卫与 `URL.revokeObjectURL`）、备注改调 `updateRecordingNote()`、重解析传原 `audioId` 共享原声、新增本机存储统计 + 低空间预警 + `.vsbackup` 备份/恢复 UI；
+   - **【P1】`recordingStore.ts:397-420` 写操作并发加固**：为 `saveRecording / deleteRecording / restoreRecordingBackup` 增加轻量模块级 Promise 串行写队列，彻底消除 `restoreRecordingBackup` 预检与 `writeAll` 之间的极窄并发窗口；
+   - **【P1】渲染性能与 React 规范遗留项**：
+     - `src/components/PitchRollCanvas.tsx:614` 主 `useEffect` 仍依赖 `[framesRef, isLive, profile, keyRoot, useSolfege, showHarmonics]`，拖动微调滑块仍会重建 `ResizeObserver`——须将后 4 个 prop 收入 ref，变更时仅调用 `paint.current()`；
+     - 离线复盘改为向 `PitchRollCanvas` 传递只读 `frames?: readonly PitchFrame[]` prop（禁止在 render 阶段写 `framesRef.current`）；
+     - 将 `ArchiveView` 底部复盘报告拆分为 `React.memo` 子组件（注：`maxTotal` 已由 Gemini 移出 `.map()`，无需重复做）；
+   - **【P1】Android `.vsbackup` SAF 实测**：真机/模拟器实测 `exportRecordingBackup()` 通过 `WavWriterPlugin`（`application/octet-stream`）导出 `.vsbackup` 扩展名保留情况及清库后选文件完整恢复。
+3. **低优先级技术债（P2，不阻塞 `v1.5.2`）**：`tailwind.config.js:24-33` 的暗色调名反向映射表（如 `amber-100 → #703700`），建议在后续迭代触及旧组件时逐步替换为语义 token 并最终移除。
 
 ---
 
-## 六、中长期核心算法与硬件升级方向（提升准确率的实质路径）
+## 五、不可回退的架构红线与开源许可边界
 
-### 6.1 音高识别（F0）升级方向
-当前 `SwiftF0`（135 KB，MIT，公开基准 F1=0.781 第一梯队，CPU ~180× 实时）已是清唱端侧最优主引擎，**无需推翻替换**，提准应聚焦于：
-1. **Viterbi / HMM 音高轨迹解码（高 ROI，纯 TS）**：替代当前的 3 帧中值滤波，对 ±12 半音八度突跳施加状态转移惩罚并结合置信度/能量连续性，离线可做全局 Viterbi、实时做 3–5 帧小窗波束解码，能显著消除起音/低音/气声的假八度尖峰。
-2. **极速低延迟档位 / `PESTO` 备选**：除开放 `LOOKAHEAD_REALTIME` 3 帧（48 ms）档位外，可评估 `SonyCSLParis/pesto`（MIT，~130k 参数，< 10 ms 延迟）作为快音阶跟唱的极速可选引擎。
-3. **带伴奏场景扩展（远期）**：`SwiftF0` 面向清唱；未来若支持带伴奏 KTV 录音导入，可在离线模式引入 `RMVPE`（U-Net，抗伴奏极强）或端侧人声分离。
-
-### 6.2 真假声 / 混声 / 气声识别的三阶跃升路线
-
-> **本质瓶颈**：人声频谱 = 声带声门振动源（决定真/假/混/气）× 声道共振峰（决定唱“啊/衣/呜”）。手工静态阈值天然面临“闭元音 `/i/, /u/` 串扰”与“跨麦克风/跨房间漂移”两大物理限制。
-
-1. **路线 A（纯 DSP 物理升级，v1.6 即可落地，0 包体增长）**：
-   - **LPC 共振峰补偿（`H1*-H2*`）或迭代自适应声门逆滤波（IAIF）**：在 `vocalAcoustics.ts` 中实现 10–14 阶 Levinson-Durbin LPC（纯 TS 几十行，< 0.1 ms/帧）估计当前声道共振峰 `F1, F2` 及其带宽，从谐波中扣除声道滤波增益，还原真实声门源指标 `H1*-H2*` 与 `NAQ` 代理量，从物理根源解决唱“衣/呜”把真声误判成假声的问题。
-   - **HMM / Viterbi 声区时序解码**：用状态转移矩阵替代一阶指数平滑，杜绝长音内 32 ms 级别的声区闪烁抽搐。
-2. **路线 B（端侧轻量神经网络声区模型 + 个人小样本适配 —— 最推荐的质变方案）**：
-   - **直接复用现有 `onnxruntime-web` WASM 引擎，零新增运行时体积**！
-   - **开源数据基础**：联合 **GTSinger**（NeurIPS 开源，`AaronZ345/GTSinger`，>80 小时、含大量中文流行歌声，音素级标注真声/混声/假声/气声/颤音）+ **VocalSet**（20 位歌手 17 唱法）+ **CCMUSIC `chest_falsetto`**。
-   - **模型设计**：输入 ±150–250 ms 的 F0 对齐谐波谱 + Log-Mel 局部频谱块；轻量 2D Depthwise-Separable CNN + 轻量 TCN/GRU（**50k–200k 参数，INT8 量化 ONNX 仅 150–400 KB**，单次推理 < 2 ms）。
-   - **关键防过拟合设计**：
-     - 严格**按歌手划分训练/验证/测试集**（Singer-Disjoint Split）；
-     - 训练期重度数据增强：**真实房间脉冲响应（RIR）混响卷积 + 消费级麦克风随机 EQ 高低频滚降 + 音量/轻噪扰动**；
-     - 可利用本机 **RTX 5070 Ti（PyTorch `cu130`）**先基于冻结 `WavLM` / `Whisper` 编码器（参考 `verstar/STARS`、`suvimh/vocalset_vtc_benchmarking`）训练高准教师模型，再通过**知识蒸馏**压缩进 300 KB 端侧 ONNX 模型；
-     - **Embedding 级个人校准**：模型倒数第二层输出 16–32 维声区表征向量，结合用户在校准页录制的同音参考样本做小样本原型（Prototype）适配，兼顾“开箱即准 + 校准更准”。
-3. **路线 C（安卓真机硬件通路破壁）**：
-   - 目前安卓端仅在 Android 15 x86_64 模拟器跑过，尚未在国产 OEM 实体机验证。部分手机 WebView 的 `getUserMedia({ autoGainControl: false })` 会被系统底层强制走 `VOICE_COMMUNICATION` 通路压扁高频泛音。
-   - 建议先在至少 2 台实体机对比“原生录音机 WAV 导入”与“App 实时采集”的频谱；若确有失真，新增极简 Capacitor 原生 Java 插件调用 **`AudioRecord(MediaRecorder.AudioSource.UNPROCESSED)`**（不支持时回退 `VOICE_RECOGNITION`），并补齐 **Screen Wake Lock 防息屏**、**来电音频焦点恢复**、**蓝牙免提 SCO 8/16 kHz 带宽受限弹窗提醒** 与 **Release Keystore 正式签名**。
+1. **开源许可红线**：核心依赖仅限 **MIT / Apache-2.0 / ISC**（当前实际安装：React `19.3.1`、TS `5.9.3`、ORT Web `1.31.1`、Vite `7.3.8`、PWA `1.3.0`、Capacitor `7.6.11`、Vitest `3.2.7`、`idb` `8.0.4`、`lucide-react` `0.542.0`）。严禁引入 AGPL/GPL 或强耦合 LGPL（注：`PESTO` 为 LGPL-3.0，暂不采用）。
+2. **原声优先严格持久化与抢救**：`finishRecording()` → `persistTake()` 必须先以 `durability: 'strict'` 落盘原声 WAV，失败保留 `unsaved` 临时原声与防关页拦截，再离线生成曲线；时长以真实采样为准。
+3. **实时与离线推理物理隔离**：离线分析走串行队列 + 独立临时 Worker（完结 `terminate()`），不与实时流共用 `ort.InferenceSession`。
+4. **单份 WASM 与离线清单零重复**：每次构建必须通过 `scripts/check-wasm.mjs`。
+5. **开声练习零串扰**：`inGuide()` 屏蔽钢琴示范帧进入 `StableRange`。
+6. **Android 原生能力保护**：绝不覆盖 Capacitor `BridgeWebChromeClient`；原生端注销 PWA SW；改原生插件必须改 `scripts/WavWriterPlugin.java` 模板。
+7. **工程与算法改动解耦**：`v1.5.2` 与 `v1.5.3` **严格冻结 `v1.5.1` 声学核心算法不变**。
 
 ---
 
-## 七、分阶段执行路线图与回归验收标准
+## 六、Codex 后续分阶段完整执行清单
 
-| 阶段 | 目标版本 | 核心交付项 | 量化验收标准 |
-| :--- | :--- | :--- | :--- |
-| **Phase 1（立即执行）** | **v1.5.1 热修版** | 修 **P0-1**（调平限带 CPP 权重/房间无白噪降权/去 `weakEvidence` 吞标签）、**P0-2**（`ArchiveView` `fitSignal` 时序）、**P1-1**（原生 CSV+WAV 导出、`"wt"`→`"w"` 降级、防连点）、**P1-2**（恢复「气声倾向」主标签）、**P1-3**（修离线 YIN 降级误杀）、**P2-2 & P2-4**（按钮 padding、Capacitor 对齐、`sw.js` 去重、`.gitignore`、`favicon.ico`） | 1. CCMUSIC 257 音保持 ≥ 75% 且跨采样率稳定；<br>2. 真实男声《愿与愁》`< Bb3` 假声误判大幅下降，全曲 `待确认` 从 53.4% 降至 ≤ 25%–30%；<br>3. Android 端 WAV & CSV 均可导出；<br>4. 全部既有 47 条 + 新增单测 100% 通过，`check-wasm.mjs` 通过。 |
-| **Phase 2（算法与架构升级）** | **v1.6.0 稳健升级版** | **路线 A DSP**（LPC `H1*-H2*` 共振峰补偿 + Viterbi 防八度跳变与声区平滑）+ **P1-5**（IndexedDB v2 元数据/帧/共享音频分表 + 迁移单测）+ **P1-4**（多音高右侧切换、单音删除、Step 1 工频防自锁）+ **P2-1 & P2-3**（Canvas 全 ref 化、`ArchiveView` `React.memo`、切 Tab 保练习态、延迟档位） | 闭元音 `/i/, /u/` 真声误判显著降低；重复「重解析」磁盘零倍增；20 首长录音启动 < 50 ms；复盘拖滑块 0 次 `ResizeObserver` 重建。 |
-| **Phase 3（AI 质变与真机版）** | **v2.0.0 真机与 AI 声区版** | **路线 B**（本机 RTX 5070 Ti 基于 GTSinger+VocalSet+CCMUSIC + RIR/EQ 增强训练 ~300 KB 端侧声区 ONNX + Embedding 个人适配）+ **路线 C**（实体机音频对比、必要时 `AudioRecord(UNPROCESSED)` 插件、WakeLock、蓝牙 SCO 提醒、Release 签名） | 歌手独立验证集上真/混/假/气跨房间准确率显著超越手工特征，手机实时帧耗时 < 4 ms；实体安卓真机连续练唱 3 分钟稳定不失真。 |
-
----
-
-## 八、新会话前 5 分钟快速启动清单（供 Codex 直接执行）
-
-1. **确认环境与基线**（PowerShell 7，工作目录 `D:\code\project\vocal-scope`）：
+### 阶段 1：`v1.5.2` 最终收尾与发版（立即执行，预计 1–2 小时）
+1. **复核 Web 门禁**：
    ```powershell
+   Set-Location D:\code\project\vocal-scope
    $env:PATH = "D:\code\node24;$env:PATH"
-   npm.cmd test
-   npm.cmd run build
+   git status -sb
+   npm.cmd test && npm.cmd run build
    ```
-2. **优先精读与 Phase 1 直接相关的 6 个文件**：
-   - `src/audio/dsp/vocalAcoustics.ts`、`src/audio/dsp/registerClassifier.ts`（P0-1 / P1-2）
-   - `src/components/ArchiveView.tsx`、`src/components/PitchRollCanvas.tsx`（P0-2 / P2-1）
-   - `src/storage/recordingStore.ts`、`scripts/WavWriterPlugin.java`（P1-1）
-3. **补齐关键回归测试后再动手改算法**：
-   - 先新增“流行低中音真声防假声坍缩”单测与“无白噪房间反射 + 高频滚降”基准场景，确保修改 P0-1 时不再出现“CCMUSIC 涨分、真实流行清唱崩盘”的跷跷板效应。
-4. **发版前门禁**：任何涉及 Web/Android 改动，均需依次通过 `npm.cmd test` → `npm.cmd run build`（含 `tsc --noEmit` 与 `check-wasm.mjs`）→ `./scripts/build-android.ps1`（如触及安卓端）。
+2. **同步并构建 Android APK**：
+   - 运行 `npx cap sync android`（`android/app/src/main/res/mipmap-*` 已包含新蓝宝石图标）与 `./scripts/build-android.ps1`；
+   - 复用在线 API 35 模拟器验证：从旧版覆盖安装、桌面全新蓝宝石启动图标、浅色状态栏/导航栏、高对比钢琴黑白键、专业模式折叠/展开、录音播放与 WAV/CSV 导出；
+   - 验收后执行 `adb emu kill` 关闭空闲模拟器（清理 PID `33440` / `19404`）。
+3. **归档与 Git 收口**：
+   - 拷贝签名调试包至 `releases/VocalScope-v1.5.2-debug.apk`（确认 `.gitignore` 忽略 `releases/`）；
+   - 生成 `VocalScope-v1.5.2-测试报告.md`；
+   - 执行 `git status --untracked-files=all`，**严禁暂存 `VocalScope-声域视界-项目全景介绍.pdf`**；
+   - 在 `release/v1.5.2` 提交、打 `v1.5.2` 标签并快进合并至 `main`。
+
+### 阶段 2：`v1.5.3` IndexedDB v2 接入、备份 UI 与渲染优化（紧随 `v1.5.2`）
+1. 在 `D:\code\project\vocal-scope-storage153`（`feature/storage153`）先将现有存储后端 6 个文件提交为一个暂存 Commit，再 `git rebase main` 对齐至 `v1.5.2` 并复跑 `scripts/smoke-storage.cjs --stress`。
+2. 给 `recordingStore.ts` 写操作加轻量串行队列；完成 `App.tsx` 与 `ArchiveView.tsx` 三表懒加载、`audioId` 共享重解析、`updateRecordingNote()`、以及符合第三章 Apple HIG 规范的本机存储统计/低空间预警/`.vsbackup` 备份与恢复 UI。
+3. 修复 `PitchRollCanvas.tsx:614` 拖动微调滑块重建 `ResizeObserver` 问题、离线复盘改只读 `frames` prop、拆分 `ArchiveView` 底部报告为 `React.memo` 子组件。
+4. 跑通全量单测、`npm.cmd run build`、`scripts/smoke-storage.cjs --stress`、`scripts/smoke-web.cjs`（补充备份→删除→恢复断言）及 Android 模拟器 `.vsbackup` SAF 导出/导入往返实测。
+5. 发布 `v1.5.3`、合并至 `main` 并打标签，执行 `git worktree remove D:\code\project\vocal-scope-storage153` 清理临时工作树。
+
+### 阶段 3：`v1.6.0-alpha` 多源评测体系与实体 Android 真机验证（可提前并行准备）
+1. **建立按歌手隔离（Singer-Disjoint）的盲测留出集**（统一存放于 `D:\code\datasets\`，严禁入 Git）：
+   - **保留基线**：CCMUSIC `chest_falsetto`（`CC BY-NC-ND 4.0`，仅作历史纵比）；
+   - **第一批接入**：
+     - **Vocadito**（`CC BY 4.0`，`zenodo.org/records/5578807`）→ 真实多设备清唱 F0 精度、八度错误、漏检率核心集；
+     - **VocalSet**（`zenodo.org/records/1442513`）→ 仅用于验证 5 元音与 17 种唱法稳定性（**无配对胸/假声标注，不可直接算真假声准确率**）；
+     - **GTSinger**（`CC BY-NC-SA 4.0`，`github.com/AaronZ345/GTSinger`）→ 中文流行混/假/气声研究（**未标假声 ≠ 真声，气声可与声区并存，须把声区识别与气声程度拆开评估**；未来商用训练前单独核查授权）；
+     - **自有授权男女家用麦/手机实录** → 补齐真实女声与人工逐帧标注中高音（含《愿与愁》`B♭3–E4` 部分补偿 167 帧核听）。
+   - **第二批接入**：真实房间脉冲响应 RIR 卷积压力测试 + MIR-1K。
+2. **实体 Android 手机专项实测**（不等到 v2.0）：
+   - 对比「手机系统录音机干声导入」与「App WebView 实时采音」频谱，定位 OEM 隐藏 AGC/降噪影响；
+   - 实测端到端延迟、防息屏（Screen Wake Lock）、蓝牙低带宽与音频焦点中断提示、大文件及云盘 SAF 导出边界。
+
+### 阶段 4：`v1.6.0` 数据驱动的识别准确率升级（盲测证明净收益才合并）
+1. **离线 Viterbi 防八度跳变**：同步验收八度误判下降、弱声漏检不增、真实八度跳进不被抹平、滑音/颤音自然度与起音无偏移；验证净收益后再评估实时模式。
+2. **LPC 共振峰补偿（A/B/C 实验）**：对照 v1.5.1 基线 vs +LPC 特征 vs +LPC+时序平滑的准确率、高置信错误率、待确认率与真实 CPU 开销。
+3. **`smoothedNoiseDb` 对比实验**：对比非对称 / 对称指数平滑 / 短窗中位数+指数平滑（`reset()` 顺手归零）。
+4. **男女中高音补偿优化 & 低延迟模式评估**：基于标注男女实录与真机实测端到端延迟决定取舍。
+
+### 阶段 5：`v2.0.0` 端侧轻量智能声区 & 正式产品化
+1. 在合规数据前提下，利用本机 **RTX 5070 Ti（PyTorch `cu130` / `sm_120`）** 训练轻量端侧 ONNX 声区分类模型 + 个人声学特征适配，复用现有 `onnxruntime-web`；
+2. 仅当真机频谱对比实测证明 OEM 底层扭曲 WebView 麦克风时，再开发原生 Android `AudioRecord(UNPROCESSED)` 插件；
+3. Release Keystore 正式签名发版。
+
+---
+
+## 七、本机环境速查与新会话启动命令
+
+- **磁盘与工具链（全部在 D 盘，严禁写入 C 盘）**：
+  - 主目录：`D:\code\project\vocal-scope`；存储工作树：`D:\code\project\vocal-scope-storage153`；数据集：`D:\code\datasets\`
+  - Node 24：`D:\code\node24`（**不在系统 PATH**，每次先 `$env:PATH = "D:\code\node24;$env:PATH"`，调用 `node.exe` / `npm.cmd`）
+  - Python 3.13：`D:\code\Python313`（PyTorch `cu130` 适配 RTX 5070 Ti `sm_120`；PyPI 仅配腾讯云 `https://mirrors.cloud.tencent.com/pypi/simple/`）
+  - Android：`D:\code\tools\android-env.ps1`（JDK 21、SDK 35、Gradle `D:\code\tools\gradle-8.11.1`）
+  - Playwright：`PLAYWRIGHT_MODULE='D:\code\tools\playwright-mcp\node_modules\playwright'`、`PLAYWRIGHT_CHANNEL='msedge'`
+- **PowerShell 防坑**：查命令用 `where.exe`（勿用 `where`）；国际站 `curl` 加 `--ssl-no-revoke`。
+- **新会话启动自检**：
+  ```powershell
+  Set-Location D:\code\project\vocal-scope
+  $env:PATH = "D:\code\node24;$env:PATH"
+  git status -sb
+  git worktree list
+  npm.cmd test && npm.cmd run build
+  ```
