@@ -162,6 +162,17 @@ async function smoke(context) {
   await review('high-test');
   await review('offline-test', 659.255);
   assert.ok((await page.locator('body').innerText()).includes('离线 SwiftF0 AI 分析'));
+  // Reanalyzing should create a new record without changing the original.
+  await page.getByRole('heading', {name: 'offline-test', exact: true}).locator('..').locator('..')
+    .getByRole('button', {name: '逐帧复盘'}).click();
+  await button('重解析并另存').click();
+  await page.getByRole('heading', {name: 'offline-test · 重解析', exact: true}).waitFor();
+  await page.waitForFunction(() => document.querySelector('audio')?.readyState === 4);
+  assert.ok((await download('导出 WAV', '.wav')).equals(tone(659.255)));
+  await button('返回列表').click();
+  for (const name of ['offline-test', 'offline-test · 重解析']) {
+    await page.getByRole('heading', {name, exact: true}).waitFor();
+  }
   for (const req of canceledMedia) {
     assert.equal(req.url(), played.src);
     const tail = completedMedia.find(r => r.url() === req.url() && /^bytes=[1-9]\d*-$/.test(r.headers().range));
