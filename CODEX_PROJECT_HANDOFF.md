@@ -1,122 +1,174 @@
-# 声域视界（VocalScope）系统审查与 Codex 接续开发总交付文档
+# 声域视界 VocalScope 新会话交接
 
-> **当前进度 · 2026-12-27**　第二阶段本地工具已交付。应用仍为 `v1.6.0-alpha.1`，未发 alpha.2 安装包，未改识别算法。先看[第二阶段报告与复测](docs/phase2.md)、[核听说明](docs/listening-guide.md)。
->
-> **接续顺序**　① 查看 `D:\code\datasets\vocal-scope\alpha1` 下是否已有用户的 `核听进度.json` 与最新 `segments-*.json`。如有，用 `attach-review` 核对后跑个人 dev。② 本机尚无 Vocadito、VocalSet 原包。材料可用后按 `roster → 人工复核 → import → check → seal → dev` 执行，不跑 holdout。③ 获得真实 F0 问题证据后再启动离线算法对照。
->
-> **已完成**　清理已合并的旧存储分支。核听页与 21 段任务已在 alpha1 目录就绪，尚未替用户标注。已有 513 条历史样本回归与个人观察报告放在相邻 alpha2 目录。24 个文件 142 项单测、网页构建、核听页自动化通过。无正式盲测锁或实体手机结果。
->
-> **审计记录**　下文保留 Gemini 2026-12-27 01:06 复核时的基线及建议，任务状态以上述交接为准。
-> **文档定位**：本文件为 **零前置上下文（Cold-Start）唯一权威交接入口**。历史 `v1.5.2` / `v1.5.3` / `v1.6.0-alpha.1` 的未提交与审查待办均已全部闭环，新会话以页首接续顺序为准。
-> **项目目录**：`D:\code\project\vocal-scope`（单工作树，Android 包名 `com.vocalscope.app`，未推送远端）
-> **当前分支**：`feature/v1.6.0-alpha`（第二阶段开发基线 `bd96c40`，稳定主干 `main` = `v1.5.3` `6c85321`，暂不合并或打正式标签）
-> **配套档案**：[README.md](README.md)、[VocalScope-v1.5.2-测试报告.md](VocalScope-v1.5.2-测试报告.md)、[VocalScope-v1.5.3-测试报告.md](VocalScope-v1.5.3-测试报告.md)、[VocalScope-v1.6.0-alpha.1-测试报告.md](VocalScope-v1.6.0-alpha.1-测试报告.md)、[docs/alpha-evaluation.md](docs/alpha-evaluation.md)；根目录未跟踪的 `VocalScope-声域视界-项目全景介绍.pdf` **严禁 `git add` 入库**。
+更新于 2026-12-27。新会话从本文件开始。项目是本机运行的清唱练习工具，包含 Web、PWA 和 Android。用户当前优先级是减少房间里的胸声误判和手机弱输入漏检。先做本地、模拟器验证，尚未授权在实体手机覆盖安装。界面、备份和存档仍要保持兼容。
 
----
+## 1. 此刻的代码和结论
 
-## 一、最新审查基线（2026-12-27 01:05 现场复测全绿）
+| 项目 | 现场状态 |
+| --- | --- |
+| 仓库 | `D:\code\project\vocal-scope`，分支 `feature/v1.6.0-alpha`。实验代码 `0c53886`，其后为交接文档提交。用 `git log -5 --oneline` 查当前 HEAD。未推送、合并或打新标签。 |
+| 稳定版 | `main` 的 `6c85321`，v1.5.3。应用预览版 `bd96c40`，1.6.0-alpha.1。`ccc63d5` 增加核听页、数据导入和元音统计。前一版交接原文可用 `git show ccc63d5:CODEX_PROJECT_HANDOFF.md` 查看。 |
+| 本轮范围 | alpha.2 研究阶段的两项离线候选、可复跑数据管道、单文件复核和回归。没有训练权重、改 `src`、升级依赖或发布 alpha.2。App 沿用原算法，不能用旧 APK 验收本轮候选。 |
+| 已有安装包 | `releases\VocalScope-v1.6.0-alpha.1-debug.apk`，包名 `com.vocalscope.app`，版本码 1060001。SHA-256 为 `F51DDB57BF367BB5337FDC26BB9E6846A3E8B142DDFE200B8170BA6247625ECE`。 |
+| 文件保护 | 根目录的 `VocalScope-声域视界-项目全景介绍.pdf` 是用户未跟踪原件，不编辑、不移动、不提交。任何新会话先看状态，用户或 Gemini 此后所做修改应保留。 |
 
-### 1.1 已完成里程碑
-- **`v1.5.2`（`a9889be`）**：Apple HIG 全站浅色主题 + 统一蓝宝石 Logo + 高对比钢琴键盘（`pianoKeys.ts`）+ 专业模式方案 A 折叠卡片 + 多音高校准防误覆盖/单删撤销/报错保护 + 防工频自锁底噪检测 + 开声切页状态保留。
-- **`v1.5.3`（`6c85321`，`main` 稳定版）**：IndexedDB v2 三表架构（`meta / frames / audio`）+ `.vsbackup` 4 MiB 分块校验与 Android SAF `InvalidBlob` 根因修复 + 同源 Web Locks 写互斥 + `PitchRollCanvas` 稳定 `ResizeObserver` / 离线只读 `frames` prop + 独立缓存复盘报告与 Apple 风格 `StoragePanel`。
-- **`v1.6.0-alpha.1`（`bd96c40`，`feature/v1.6.0-alpha`）**：
-  - 多源歌手隔离防泄露评测框架（`scripts/evaluation/*` + [docs/alpha-evaluation.md](docs/alpha-evaluation.md) 117 行完整协议 + 显式声明 `vite-node@3.2.4`）；
-  - 采音诊断（桌面双栏底部全宽折叠摘要，正常 48 kHz 默认收起保证首屏画布 `≥220 px`，`≤16 kHz` 自动展开告警）+ 前台亮屏生命周期 + 断麦先保 WAV 再自清理；
-  - Android 预发布版本码映射（`1.6.0-alpha.1 → 1060001`，正式版 `1.6.0 → 1060099`）；API 35 模拟器通过 `v1.5.3 → v1.6.0-alpha.1` 覆盖升级与原声哈希核对，临时模拟器已关闭；
-  - 已归档 `releases/VocalScope-v1.6.0-alpha.1-debug.apk`（9,293,782 B）与 `source.zip`。
+### 两项优化的实际效果
 
-### 1.2 全量门禁复测结果
-| 检查项 | 实测结果（2026-12-27 01:03） |
-| :--- | :--- |
-| `npm.cmd test` | **22 个测试文件 / 134 条用例全部通过**（1.49s） |
-| `npm.cmd run build` | 退出码 **0**（`tsc --noEmit` + `vite build` + `check-wasm.mjs`，单份 14.85 MB WASM，PWA 15 项零重复） |
-| `scripts/smoke-capture.cjs` | **PASS**（16 kHz 自动展开、48 kHz 自动收起、亮屏、静音恢复、断麦保 WAV、桌面画布高度 ≥220px、360/390/1440 零溢出） |
-| `scripts/smoke-web.cjs` | **PASS**（稳定观察器、共享原声、离线备份恢复、低空间预警、原声抢救与防关页拦截、206 续播） |
-| `scripts/smoke-storage.cjs` | **PASS**（同页串行写、错误恢复、双标签页 Web Locks 互斥、v1 迁移与损坏回滚） |
+| 评价项目 | 基线 | 离线候选 | 判断 |
+| --- | ---: | ---: | --- |
+| 房间 validation 胸→假 | 452/1,280 | 373/1,280 | 从 35.31% 降至 29.14%，反向 64→71 |
+| 房间去重 test 胸→假 | 527/1,290 | 431/1,290 | 从 40.85% 降至 33.41%，反向 35→36 |
+| 手机有声帧 | 2,572/2,940 | 2,798/2,940 | 原来 30/32 段检出，现为 32/32。补回 226 帧，原有帧的音高均保留 |
+| 两段全漏手机样本 | 0/182 | 175/182 | 同步麦检出 178 帧。新增帧均与同步麦相差不超过 50 音分 |
+| 非人声误触发 | 2,670/18,354 | 2,670/18,354 | 未新增，原有 70/399 条仍触发 |
+| 个人原声 | 2,567 有声，734 待确认 | 同左 | 本轮两条规则都未改变个人原声输出。没有个人标注，不报告准确率 |
 
-### 1.3 核心瓶颈诊断与轻量清理项
-- **当前唯一战略瓶颈**：工程基建已远超「真实数据与真机实测」进度。`D:\code\datasets\vocal-scope\alpha1\` 当前仅有 CCMUSIC 历史复现、1 个合成 G3 自检音和 0/21 已标注的 `个人核听清单.csv`，**尚未接入 Vocadito / VocalSet 等真实公开集，也未做过实体 Android 手机实测**。**在真实多源基线落地前，严禁直接修改线上 `v1.5.1` 声学分类器参数。**
-- **清理状态**　已验证 `dfccf42` 在 `main` 历史中，已删除 `feature/storage153`。`tailwind.config.js:24-33` 暗色反色映射表继续留作远期技术债。
+**建议先验证弱输入补检，房间修正继续留在实验里。** 只降门限 12 dB 在两段中仅恢复 65 帧，固定加 12 dB 虽能恢复 174 帧，却在合成非人声多出 2,705 帧。房间方案只用倒谱峰会使 validation 反向错误从 64 增至 142，已放弃。保留的高频谐波方案在 validation 男声子组的反向错误增加 1.30 个百分点，后三个测点增加 1.04 个百分点，超过本轮 1 个百分点的观察线。不能将候选直接切成产品默认值。
 
----
+[详细实验报告](docs/acoustic-study.md)包含特征门限、分组结果、CPU 开销和误差来源。[原实验计划](docs/superpowers/plans/2026-12-27-acoustic-study.md)记录了取舍条件。所有测试为本地开发和历史复测，未做独立歌手盲测。一间教室的十个位置不能代表家庭环境，手机仅一款、两段全漏来自同一个人。参考麦使用同一算法，不能把音高一致率当作人工 F0 准确率。
 
-## 二、不可回退的架构红线与开发规范
+## 2. 新会话前五分钟
 
-1. **开源许可红线**：核心运行时依赖仅限 **MIT / Apache-2.0 / ISC**（React `19.3.1`、TS `5.9.3`、ORT Web `1.31.1`、Vite `7.3.8`、PWA `1.3.0`、Capacitor `7.6.11`、Vitest `3.2.7`、`vite-node` `3.2.4`、`idb` `8.0.4`、`lucide-react` `0.542.0`）。严禁引入 AGPL/GPL 或强耦合 LGPL（`PESTO` 为 LGPL-3.0，暂不采用）；每个外部数据集均须人工核实许可条款与商用/训练边界。
-2. **数据隔离与防过拟合红线**：原始音频、逐条标签、清单、盲测锁与核听切片全部存放在 **`D:\code\datasets\vocal-scope\`**（严禁写入 C 盘、严禁入 Git 或打包进 APK）；必须先在 `dev` 调参实验，冻结候选后再一次性运行 `holdout`，严禁看 `holdout` 反调参数。
-3. **存储与恢复红线**：原声先以 `durability: 'strict'` 落盘、失败保留临时原声与防关页拦截，再补写曲线；保留 `recordingBackup.ts` 4 MiB 分块复制（防 Android SAF `InvalidBlob`）与 Web Locks + 串行队列；恢复仅增量添加缺失 ID。
-4. **推理隔离与单 WASM**：实时流与离线临时 Worker 物理隔离；每次 `npm.cmd run build` 必须通过 `scripts/check-wasm.mjs`。
-5. **Android 原生保护**：绝不覆盖 Capacitor `BridgeWebChromeClient`；原生端注销 PWA SW；改原生导出插件必须改 `scripts/WavWriterPlugin.java` 模板；若从 `feature/v1.6.0-alpha`（`1060001`）切回 `main`（`10503`）打热修包，须先核对/还原 `android/app/build.gradle`。
+在 PowerShell 7 进入原仓库。使用下列变量可直接执行后续代码块。先查 `D:\code\ENVIRONMENT.md`，全部可配安装与缓存留在 D 盘。本轮复用现有环境，执行时 Node 24.21.0、Python 3.13、NumPy 2.5.3。无需 GPU。旧 Python 目录含 PyTorch，本实验没有调用它。
 
----
+```powershell
+Set-Location 'D:\code\project\vocal-scope'
+$env:PATH = "D:\code\node24;$env:PATH"
+$env:TEMP = 'D:\code\npm-cache'
+$env:TMP = $env:TEMP
+$env:PYTHONUTF8 = '1'
+$env:OPENBLAS_NUM_THREADS = '1'
+$py = 'D:\code\pytorch\.venv\Scripts\python.exe'
+$data = 'D:\code\datasets\vocal-scope'
+$old = 'D:\code\downloads\vocal-android'
+$p = Join-Path $data 'alpha1'
+$r = Join-Path $data 'alpha2'
+$run = Join-Path $r 'acoustic-r1'
+git status -sb
+git log -5 --oneline
+git diff --stat
+git diff --cached --stat
+node.exe --version
+& $py -B -c "import numpy; print(numpy.__version__)"
+Get-ChildItem -LiteralPath $p -Name
+Get-ChildItem -LiteralPath $run -Name
+Get-FileHash "$run\summary.csv"
+Import-Csv "$run\summary.csv" |
+    Where-Object { $_.condition -in @('rir','motorolaone','missed','all') } |
+    Format-Table study,condition,arm,hits,chestToFalsetto,falsettoToChest,voiced,near,newFrames,lostFrames
+```
 
-## 三、立即执行：阶段 2（`v1.6.0-alpha.2` — 真实公开集基线 + 核听提效工具 + 首批离线实验）
+- 若工作树已变化，先比对 `git diff 0c53886 -- src scripts/evaluation`。不要自动切分支、重置或覆盖文档。若依赖缺失，先核对现有环境和锁文件，再在项目根目录使用 `npm.cmd ci --cache D:\code\npm-cache`。正常无需安装。
+- 当前根目录是项目，Codex 对话的工作目录只保存交付副本。换电脑仅解压源码无法还原私有材料。原机可复用以下目录，缺样本就明确记录缺项，不要运行外部下载脚本代替。
+- 先看 `alpha1` 里是否出现新标注，再确认有没有获准使用的新设备录音。如暂时没有，最有价值的本地下一步是用下面的单文件命令核查新样本，或将真实背景声与弱音的录入和评分接入现有开发集。不要继续针对这两批历史材料反复调阈值。
 
-> 基于 `feature/v1.6.0-alpha`（`bd96c40`）继续推进，**本阶段暂不修改线上主分类器参数**，重点打通真实数据标尺与人工核听效率。
+## 3. 本地材料和用途
 
-### 任务 1　分支微清理（已完成）
+| 位置 | 应有内容和使用范围 |
+| --- | --- |
+| `$old\validation`、`$old\test` | 原有 CCMUSIC 单音，256 和 257 个 WAV。历史干声保留重复项，`test 0623` 与 `validation 0624` 为同一 PCM，房间和弱化压力测试去重。未使用 train。标签仅到文件级。 |
+| `$data\acoustics\QMUL-Classroom\Omni` | 十份 96 kHz 单声道 PCM24 响应，同一间教室。上级目录含 LICENSE。 |
+| `$data\acoustics\Hannover-14276415` | Behringer、MotorolaOne 两通道共 64 个 PCM16 WAV。32 次同源发声，四人，各四次 Curbing / oo、四次 Edge / ee。不可由 CVT 名称生成真假声标签。 |
+| `$data\acoustics` | `verified-files.csv` 核验 74 个 WAV 及许可文件，`本地复核说明.md`、`readme.txt` 给出来源和抽取规则。`*.part` 仅含局部字节，不参与复跑。旧 `room.json`、`cv.json`、`arms.json`、`level.json` 供基线核对。 |
+| `$p` | `核听原声.wav`、`个人开发清单.json`、`个人核听清单.csv`、`高音核听.html`、`核听任务.json`。交付时未见 `核听进度.json` 或 `segments-*.json`，21 段仍待用户核听。 |
+| `$r` | 既有 `history.json`、`history-distribution.json`、`personal-dev.json`。本轮正式复跑目录用 `acoustic-r1` 和 `acoustic-r1-repeat`。`pilot`、`check2`、`diagnostic`、`features.json` 等为早期探索，不能拿来替换最终结果。 |
+| `$run` | `protocol.json` 记录研究脚本、校验清单摘要和 NumPy 版本。六个 JSONL 是逐条数据，只有 `summary.csv` 是条件汇总。`legacy-suite.json` 为另跑的旧基准。 |
 
-### 任务 2　Vocadito 真实清唱 F0 基线（已实现导入，待本地材料）
-- **数据源**：[Vocadito](https://zenodo.org/records/5578807)（Zenodo `5578807`，**CC BY 4.0**，40 段多设备含手机清唱 + 专家帧级 F0 标注），取得获准使用的本地材料后解包至 `D:\code\datasets\vocal-scope\vocadito\`（勿入 Git）。
-- **实现**：编写可复现的导入脚本（如 `scripts/evaluation/importers/vocadito.ts` + 对应单测），校验许可与选用 F0 参考版本，按歌手严格隔离划分 `dev` 与 `holdout`（同一歌手禁止跨集），生成标准清单。
-- **验证与产出**：运行 `npm.cmd run evaluate -- check` → `seal`（妥善单独保存盲测锁）→ **仅运行 `dev`** 输出 VocalScope 史上第一份真实清唱 F0 准确率（`pitchAccuracy`）、±1 八度误差（`octaveError`）、漏检率（`missedRate`）与误报率（`falseAlarm`）基线报告；**保留 `holdout` 锁不动**，待候选算法冻结后统一验证。
+按 [CCMUSIC](https://huggingface.co/datasets/ccmusic-database/chest_falsetto) CC BY-NC-ND 4.0、[汉诺威大学](https://zenodo.org/records/14276415) CC BY-NC 4.0 和 [QMUL Centre for Digital Music](https://isophonics.net/content/room-impulse-response-data-set) CC BY-NC-SA 4.0 管理，署名见实验报告。仅限本机非商业研究性评测，新增扰动仅在内存中生成。原声、切片、逐条标签、特征、清单、盲测锁、备份和 JSONL 不放源码、APK、公开网页或交付包。商业使用和模型训练须先重新核实权利。个人原声不外传、不训练。
 
-### 任务 3　VocalSet 闭元音与唱法统计（已实现，待本地材料）
-- **数据源**：[VocalSet](https://zenodo.org/records/1442513)（Zenodo `1442513`，20 歌手、5 元音 `a/e/i/o/u`、17 种唱法），存至 `D:\code\datasets\vocal-scope\vocalset\`。
-- **严格遵守边界**：仅通过 `condition`（元音/唱法）做分条件统计观察，**禁止由唱法名推导逐帧真假声真值**。
-- **产出**：编写导入脚本并跑出当前 `v1.5.1` 分类器在 5 个元音及典型唱法下的输出分布与待确认率基线，**量化闭元音（`i/u`）偏移到底有多严重**，作为后续 LPC 共振峰补偿立项的客观依据。
-- （可选延展）如网络与磁盘充裕，预研 **GTSinger** 中文子集（严守 `CC BY-NC-SA 4.0` 非商用条款，将 `mix / falsetto / breathy` 拆开映射，严禁把未标假声当真声）。
+## 4. 直接在自己的 WAV 上比较
 
-### 任务 4　纯离线「21 段高音快速核听标注工具」（已交付）
-- **痛点**：`D:\code\datasets\vocal-scope\alpha1\个人核听清单.csv` 现有 21 段待核听区间（167 帧），手工拖进度条定位极耗时。
-- **实现**：编写极简本地辅助脚本 + 纯离线单页 HTML 核听工具（输出切片与结果均保存在 `D:\code\datasets\vocal-scope\alpha1\`，不入 Git）：
-  - 自动按每段区间前后各留 `0.8s` 上下文播放（高亮目标核心区间秒段）；
-  - 单键点选「声区（胸声 / 混声 / 假声 / 跳过）」「是否气声（是 / 否 / 不确定）」「把握程度」；
-  - 一键导出回写标准 `segments` JSON（兼容 `scripts/evaluation/manifest.ts` 格式），仅导出高把握且明确的属性。14 段不超过 80 毫秒，允许跳过，不设五分钟完成要求。
+已有获准使用的 PCM16 WAV 时，只需 Node 和现有依赖，无需 Python 或整套公开集。以下用已在数据目录的个人原声自检。`-54` 用于复刻这条旧记录的男声门限。新录音按实际预设选择 `male` 或 `female`，去掉末尾数值即可使用自动 `fileGate`。输入为相对数据目录的路径，使用正斜杠，报告名为新的英文、数字、横线或下划线加 `.json`。
 
-### 任务 5　离线 Viterbi 防八度跳变（待真实基线，暂未启动）
-- **前提**：在任务 2 拿到 Vocadito `dev` 真实 F0 基线后开展（若 Vocadito `dev` 暴露明显八度跳变或抖动）。
-- **实验要求**：在独立实验脚本中对比「现行 3 帧中值滤波」vs「离线 Viterbi 防八度跳变」，必须同步报告 5 项指标：
-  1. ±1 八度误差（`octaveError`）是否下降；
-  2. 漏检率（`missedRate`）是否上升；
-  3. 真实八度大跳是否被错误抹平；
-  4. 滑音/颤音自然度与起音位置偏移；
-  5. 额外 CPU 耗时。
-- **原则**：只输出实验对照数据与取舍建议，**不跳过 `holdout` 盲测直接改线上算法**。
+```powershell
+$name = 'review-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff') + '.json'
+node.exe node_modules/vite-node/vite-node.mjs scripts/evaluation/review-acoustics.ts "$data" 'alpha1/核听原声.wav' male $name -54
+if ($LASTEXITCODE) { throw '单文件复核失败' }
+$review = Get-Content (Join-Path $data $name) -Raw | ConvertFrom-Json
+$review | Select-Object preset,gate,gain,base,room,weak
+$review.changes | Select-Object -First 20
+```
 
-### 并行（由用户配合提供）
-1. 用任务 4 的核听工具完成 21 段个人高音标注；
-2. 在实体 Android 手机安装 `releases/VocalScope-v1.6.0-alpha.1-debug.apk`，按 [docs/alpha-evaluation.md](docs/alpha-evaluation.md) 完成「系统录音机干声 vs App 实时录音」多轮对照（跑 `npm.cmd run evaluate -- pair`）、蓝牙 vs 内置麦诊断观察、端到端延迟与大文件/云盘 SAF 实测。
+输出的 `base`、`room`、`weak` 是三条分开的结果。`changes` 按时间列出 `addedHz` 或 `original → room` 的差异，时间单位为秒。不会修改音频、WebView 或录音库，不会把补帧再次送进房间规则。已实测个人原声零改动，一段全漏手机录音补回 91 帧。不要把现场报告放入网页服务根目录。
 
----
+## 5. 从 WAV 重建全套对照
 
-## 四、后续阶段路线图（待阶段 2 基线齐全后推进）
+下面的脚本只从本地读档。需在仓库根目录运行，保持上面的变量。命令一次处理一份音频，每组独立启动 Node 进程。每次换新目录，失败后保留日志并排查首个错误，不要往失败批次混入新版本结果。六组跑齐才能生成汇总。按需可只重跑某一组并查看 JSONL。
 
-- **阶段 3（`v1.6.0` 数据驱动的识别准确率升级，盲测门禁制）**：
-  1. 若离线 Viterbi 在 `dev` 证明净收益，再验证并评估接入离线复盘 / 实时模式；
-  2. 基于 VocalSet 5 元音数据开展 **LPC 共振峰补偿** A/B/C 实验（原分类器 vs +LPC vs +LPC+时序平滑，含 CPU 实测）；
-  3. **声区与气声正交解耦**（将 `breathy` 从互斥 `VocalRegister` 枚举拆为独立维度）+ 基于标注男女中高音实录与真机频谱结果调优补偿系数；
-  4. `smoothedNoiseDb` 三方案对照（非对称 / 对称指数 / 短窗中位数+指数）及基于真机延迟决定是否开放低延迟档位；全部候选冻结后一次性跑 `holdout` 终验。
-- **阶段 4（`v2.0.0` 端侧轻量智能声区 & 正式产品化）**：
-  1. 在数据许可合规前提下，利用本机 **RTX 5070 Ti（PyTorch `cu130` / `sm_120`）** 训练轻量端侧 ONNX 声区模型 + 个人声学特征适配，复用现有 `onnxruntime-web`；
-  2. 仅当实体真机多轮受控频谱对比证明 OEM 底层扭曲 WebView 麦克风时，再立项开发原生 Android `AudioRecord(UNPROCESSED)` 插件；
-  3. Release Keystore 正式签名发版。
+```powershell
+$batch = 'replica-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff')
+$target = Join-Path $r $batch
+& $py -B scripts/evaluation/acoustic_study.py "$data" "$old" $batch devices personal negative attenuated validation test
+if ($LASTEXITCODE) { throw '离线对照失败' }
+& $py -B scripts/evaluation/summarize_acoustics.py "$target"
+if ($LASTEXITCODE) { throw '汇总失败' }
+Get-FileHash "$target\summary.csv"
+Get-FileHash "$run\summary.csv"
+node.exe node_modules/vite-node/vite-node.mjs scripts/benchmark-register.ts "$old" "$target\legacy-suite.json" suite "$p\核听原声.wav"
+if ($LASTEXITCODE) { throw '旧基准回归失败' }
+```
 
----
+预期 `devices 64`、`personal 1`、`negative 399`、`attenuated 576`、`validation 4285`、`test 3585`。总计 8,910 个输入条件，包含原音、同源扰动和合成干扰。两次完整复跑交换了组次序，去掉 `rawMs`、`extraMs` 后所有行一致。汇总 264 行，SHA-256 均为 `CBBA32658C6801D9C5B649B2D637BB4FE059CA814B5BC513C57E67F4741C1575`。时间不参与摘要。改过算法后摘要变化理应重新检查，禁止用旧数字覆盖。
 
-## 五、本机环境速查与新会话启动命令
+`summary.csv` 中 `study` 是材料，`condition` 是子集，`arm` 是算法。房间看 `rir` 的 `base / cpp / harmonic`，同时查 `rir-male`、`rir-female`、`rir-last3`。胸→假除以 `chest`，假→胸除以 `falsetto`，`hits` 除以 `files`，高置信错误除以 `strong`，待确认除以 `voiced`。手机看 `motorolaone / missed` 的 `base / lower / fixed / boost / safe`。`refVoiced`、`overlap`、`near` 分别对应参考检出、共同检出、共同检出且音高差不超过 50 音分。噪声看 `negative / all` 的 `newFrames` 和 `lostFrames`，不能只对比总帧数。子组相互重叠，禁止把所有行相加。
 
-- **全部环境、缓存与数据集统一位于 D 盘（严禁写入 C 盘）**：
-  - 项目目录：`D:\code\project\vocal-scope`；评测数据：`D:\code\datasets\vocal-scope\`
-  - Node 24：`D:\code\node24`（**不在系统 PATH**，每次先 `$env:PATH = "D:\code\node24;$env:PATH"`，调用 `node.exe` / `npm.cmd`）
-  - Python 3.13：`D:\code\Python313`（PyTorch `cu130` 适配 RTX 5070 Ti `sm_120`；PyPI 镜像仅用腾讯云 `https://mirrors.cloud.tencent.com/pypi/simple/`）
-  - Android：`D:\code\tools\android-env.ps1`（JDK 21、SDK 35、Gradle `D:\code\tools\gradle-8.11.1`）
-  - Playwright 复用：`PLAYWRIGHT_MODULE='D:\code\tools\playwright-mcp\node_modules\playwright'`、`PLAYWRIGHT_CHANNEL='msedge'`
-- **排障与 Shell 注意**：PowerShell 查找命令用 `where.exe`（勿用 `where`）；联网遇证书错误优先排查时间、代理、信任链与本机卡巴斯基扫描规则，不把跳过证书校验当作通用联网步骤。
-- **新会话启动自检**：
-  ```powershell
-  Set-Location D:\code\project\vocal-scope
-  $env:PATH = "D:\code\node24;$env:PATH"
-  git status -sb
-  npm.cmd test && npm.cmd run build
-  ```
+## 6. 代码位置与改动边界
+
+- `src/audio/audioEngine.ts` 管理采集，`src/audio/session.ts` 的 `fileGate` 负责文件门限。`src/audio/workers/pitchWorker.ts` 在离线模式先将输入转至 16 kHz 做 SwiftF0，再在原采样率分析声学特征。降低门限不会改变已经算出的模型置信度。实时和离线临时 Worker 保持隔离。
+- `src/audio/dsp/vocalAcoustics.ts` 计算谐波、倒谱、谐噪比。`registerClassifier.ts` 处理倒谱与谐波证据、个人校准、平滑和待确认。`src/audio/types.ts` 定义声区类型与录音格式。修改公共类型前要考虑历史缓存、复盘、备份和导出。
+- `scripts/evaluation/runner.ts` 将真实 Worker 接入本地串行评测，SwiftF0 初始化失败就停止。`acoustic_study.py` 在外侧处理样本、卷积和合成干扰，`acousticStudy.ts` 只接收 PCM、预设和实验控制，不接收标签、歌手或测点。`simulation.ts` 是从旧基准移出的相同反射和低通函数。`summarize_acoustics.py` 负责计分。`review-acoustics.ts` 为单文件入口。
+- `scripts/evaluation/acousticCandidates.ts` 是本轮唯一的候选逻辑。`reviewRoom` 复核 14 至 32 帧稳定发声段的假声票，检查高频谐波相对两侧间隙的突出度，改票置信最多 0.65。`gainForWeakFile` 对整段弱输入最多增加 24 dB，只改内存副本。`recoverWeak` 检查连续性、音高变化和谐波形状，只补原来未发声的帧。算法没有使用个人校准引用，返回简化统计对象，不能直接写入应用 PitchFrame。
+- `src/storage/recordingStore.ts` 和 `recordingBackup.ts` 保持 IndexedDB v2 的 meta、frames、audio 三表，先以严格持久性保存原声，失败保留临时原声和防关页保护。保留 Web Locks 互斥、串行队列、4 MiB 分块备份和只恢复缺失 ID。不要破坏 Android SAF 的 InvalidBlob 修复或覆盖 BridgeWebChromeClient。原生导出改 `scripts/WavWriterPlugin.java` 模板。Android 注销 PWA SW。
+- `src/components` 保留浅色界面、高对比琴键、只读复盘曲线、稳定 ResizeObserver。专业模式采音诊断在不高于 16 kHz 时提示。不要借算法试验改界面、误删用户校准或修改存档。
+- 项目复用 React 19、TypeScript 5.9、Vite 7、Capacitor 7、ONNX Runtime Web 和 vite-node。精确安装版本查 `package-lock.json`。沿用项目许可限制，新增运行时依赖先核对 MIT、Apache-2.0 或 ISC 兼容性。构建必须通过 `scripts/check-wasm.mjs` 的单份 WASM 与预缓存检查。
+
+## 7. 工程回归与设备状态
+
+```powershell
+npm.cmd test
+if ($LASTEXITCODE) { throw 'Vitest 失败' }
+& $py -B scripts/evaluation/test_acoustic_study.py
+if ($LASTEXITCODE) { throw 'Python 对照测试失败' }
+npm.cmd run build
+if ($LASTEXITCODE) { throw '构建失败' }
+$env:PLAYWRIGHT_MODULE = 'D:\code\tools\playwright-mcp\node_modules\playwright'
+$env:PLAYWRIGHT_CHANNEL = 'msedge'
+node.exe scripts/smoke-listen.cjs "$p\核听任务.json"
+if ($LASTEXITCODE) { throw '核听页失败' }
+$server = Start-Process -FilePath 'D:\code\Python313\python.exe' -ArgumentList @('-B','-m','http.server','5189','--bind','127.0.0.1','--directory','dist') -WorkingDirectory $pwd -WindowStyle Hidden -PassThru
+try {
+    node.exe scripts/smoke-capture.cjs 5189
+    if ($LASTEXITCODE) { throw '采集回归失败' }
+    node.exe scripts/smoke-web.cjs 5189
+    if ($LASTEXITCODE) { throw 'Web 回归失败' }
+    node.exe scripts/smoke-storage.cjs --stress
+    if ($LASTEXITCODE) { throw '存储回归失败' }
+} finally {
+    if (!$server.HasExited) { Stop-Process -Id $server.Id }
+}
+```
+
+本轮实测 25 个 Vitest 文件 149 项通过，Python 4 项通过。类型检查、Vite、单份 WASM、15 项预缓存和四项 Edge 自动化均通过。压力恢复 20 条各 180 秒合成录音，共 225,000 帧、345,600,880 字节原声。旧基准 14 个合成音的八度错帧为 0。17 个 dist 文件均与既有 alpha.1 APK 对应文件哈希一致。没有重新发包或把离线候选当成手机实测。
+
+既往 API 35 模拟器通过 v1.5.3 覆盖至 alpha.1、回放、导出原声哈希一致与亮屏测试。本轮未重复 Android 安装。后续若改应用再运行 `.\scripts\build-android.ps1`，脚本会载入 `D:\code\tools\android-env.ps1`，使用 JDK 21、SDK 35。切回 main 前核对未入 Git 的 `android/app/build.gradle`，稳定版版本码 10503 低于预览版。不要以卸载或清数据解决降级。真机操作前须有明确授权和应用外的 `.vsbackup`。
+
+## 8. 下一会话按材料选择工作
+
+1. **有新弱音和真实背景声时先做弱输入复核。** 同一位置和距离采集正常音、轻声长音、弱起音、短音、强弱相间的乐句，以及空房、风扇、旁人说话等干扰。记录手机型号、输入设备、系统、WebView、采样率和处理开关。系统录音机和 App 的对照用 `npm.cmd run evaluate -- pair "$data\system.wav" "$data\app.wav" "$r\pair-new.json"`。该命令不对齐时间，只看信号差异。不同次发声不能逐帧算准确率。逐条跑第 4 节，人工复核新增和遗漏区间。优先解决长文件局部弱音、过稳弱音和输入本来就误触发的问题。
+2. **房间复核需要新歌手和新房间。** 同音高、同元音分别唱胸声和假声，保留相同发声的近讲参考和远场录音，覆盖男女、低音和换声区。验证反向误判、待确认、错帧和改票置信度。优先追踪男声反向错误。先登记分组和条件，按歌手与原发声隔离，不拿同一段原声的多个测点充当独立证据。
+3. **若已有个人核听结果则先接入。** 见 [核听操作](docs/listening-guide.md) 和 [第二阶段工具](docs/phase2.md)。用户打开 `$p\高音核听.html` 选择 alpha1 目录，核听 21 段共 167 帧，14 段不超过 80 ms。只标有把握的属性，保留跳过，不替用户判断。已导出且两个文件都存在才执行下段。当前 `dev` 使用基线，不能将该份结果称为候选验证。
+
+```powershell
+$latest = Get-ChildItem -LiteralPath $p -Filter 'segments-*.json' | Sort-Object Name -Descending | Select-Object -First 1
+if (!$latest -or !(Test-Path "$p\核听进度.json")) { throw '尚无完整核听导出' }
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmssfff'
+$manifest = "$p\reviewed-$stamp.json"
+npm.cmd run evaluate -- attach-review "$p" "$p\个人开发清单.json" "$($latest.FullName)" "$manifest"
+if ($LASTEXITCODE) { throw '核听结果不完整或不匹配' }
+npm.cmd run evaluate -- dev "$p" "$manifest" "$r\personal-$stamp.json"
+```
+
+4. **获准使用的外部集到位后再封存。** 本机尚无可用 Vocadito 或 VocalSet 整包，现有导入器可用。按 [第二阶段工具](docs/phase2.md) 和 [评测协议](docs/alpha-evaluation.md) 走 `roster → 人工核对许可、歌手别名和分组 → import → check → seal → dev`。正式锁尚未生成。不要让同人、同次发声、同曲切片或扰动版本跨集。VocalSet 的元音与唱法仅作条件，缺少标签留空。Vocadito 用于 F0，不能自动提供声区真值。
+5. **决定是否进应用。** 弱音补检应先考虑用户可选的文件重分析，始终保存原声、原门限和原版结果，验证新旧存档、耗时和回滚，再评估实时模式。房间方案须复测反向误判后再讨论。候选冻结、独立歌手材料和权限核实后才允许一次正式 holdout，不能用它回调参数。暂缓 Viterbi、防八度规则、LPC、原生 AudioRecord 和训练模型，分别等待真实 F0、元音、设备和授权证据。
+
+历史说明参见 [README](README.md)、[v1.5.2](VocalScope-v1.5.2-测试报告.md)、[v1.5.3](VocalScope-v1.5.3-测试报告.md)、[alpha.1](VocalScope-v1.6.0-alpha.1-测试报告.md)。本文件记录后续状态，旧报告中的未完成事项以本轮核实结果为准。
