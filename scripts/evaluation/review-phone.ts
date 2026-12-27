@@ -6,8 +6,10 @@ import { localFile } from './manifest';
 import { readWav } from './audio';
 import { summarize } from './acousticCandidates';
 import { roomComparison, weakComparison } from './fieldCandidates';
+import { reviewNote } from './noteReview';
+import { noteWindows } from './noteWindows';
 
-const [directory,name,voice,dest]=process.argv.slice(2);
+const [directory,name,voice,dest,...options]=process.argv.slice(2);
 if (!directory || !name || (voice!=='male' && voice!=='female') || !dest?.endsWith('.json')) {
   throw Error('用法为 外部数据根目录 相对WAV路径 male或female 数据目录下的新报告.json');
 }
@@ -22,6 +24,7 @@ if (!inside(root,output) || inside(repo,output) || fs.existsSync(dest)) {
   throw Error('需在外部数据目录中指定未使用的文件名');
 }
 const {samples,sampleRate}=readWav(fs.readFileSync(localFile(root,name)));
+const windows=noteWindows(samples,sampleRate,options);
 const preset=voice;
 const gate=fileGate(samples,sampleRate);
 const {analyzeOffline}=await import('./runner');
@@ -40,7 +43,13 @@ for (const [i,f] of base.entries()) {
     uncertain:f.voiced ? !!room.guard[i].register.uncertain : null,
   });
 }
-const report={sampleRate,seconds:samples.length/sampleRate,preset,gate,
+// 与本地单音实验保持相同的独立推理与门限，不从全段补检继承标签。
+const notes=[];
+for (const clip of windows) {
+  const frames=await analyzeOffline(clip.samples,sampleRate,preset,-60);
+  notes.push({startSec:clip.startSec,durationSec:.5,gate:-60,...reviewNote(clip.samples,sampleRate,frames,preset)});
+}
+const report={sampleRate,seconds:samples.length/sampleRate,preset,gate,notes:notes.length?notes:undefined,
   wholeGainDb:weak.gain,localPass:weak.local,base:summarize(base),
   whole:summarize(weak.r1),segment:summarize(weak.r2),
   originalRoomRule:summarize(room.r1),maleRule:summarize(room.r2),

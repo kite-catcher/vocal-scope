@@ -1,6 +1,6 @@
 # 声域视界 VocalScope 1.6.0-alpha.1
 
-开发接续请先看 [项目交接](CODEX_PROJECT_HANDOFF.md)。最新 [手机与房间实验](docs/field-study.md) 仅在本地评测工具中运行，安装包继续使用原分析。若要提供录音，见 [真机配合指南](docs/phone-check.md)。请勿将个人录音、备份或测试数据提交至仓库。
+开发接续请先看 [项目交接](CODEX_PROJECT_HANDOFF.md)。[男声双向误判复核](docs/register-review.md) 和 [手机与房间实验](docs/field-study.md) 仅在本地评测工具中运行，安装包继续使用原分析。若要提供录音，见 [真机配合指南](docs/phone-check.md)。请勿将个人录音、备份或测试数据提交至仓库。
 
 用于 PC 与安卓的清唱练习工具。SwiftF0 在本地估计音高，声区由谐波特征与个人样本推算。声区标签、胸头倾向与闭合分数仅供练习参考。单独导入清唱时没有原曲旋律，距最近半音的平均距离不能当作跟唱分数。
 
@@ -60,6 +60,7 @@
 
 ### 在本机生成安卓测试包
 
+在项目根目录使用 PowerShell 7 执行 `./scripts/build-android.ps1`。需要 JDK 21、Android SDK 35、Build Tools 34.0.0 和 Gradle 8.11.1。测试和构建成功后，APK 位于 `android/app/build/outputs/apk/debug/app-debug.apk`。调试签名保存在本地，覆盖安装前确认包名和签名一致。
 
 ### 识别验证
 

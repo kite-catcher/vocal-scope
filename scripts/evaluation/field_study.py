@@ -32,12 +32,13 @@ def inventory(root, sources):
     return sorted(result)
 
 
-def response(file, rate):
+def response(file, rate, channel=0):
     # Preserve the 8 kHz limit of the phone channels. Never fill the upper spectrum with noise.
     if file.parent.name=='AIR':
         with wave.open(str(file)) as w:
             require(w.getparams()[:4]==(2,2,16000,48000), 'AIR format')
-            h = np.frombuffer(w.readframes(w.getnframes()), '<i2').reshape(-1,2)[:,0].astype(float)/32768
+            require(channel in (0,1), 'AIR channel')
+            h = np.frombuffer(w.readframes(w.getnframes()), '<i2').reshape(-1,2)[:,channel].astype(float)/32768
         spec = np.fft.rfft(h)
         spec[-1] *= .5
         return np.fft.irfft(spec, n=rate*3)*(rate/16000)
@@ -70,8 +71,8 @@ def through(x,h):
     return y*min(1., .999/np.max(np.abs(y)))
 
 
-def register_cases(root, old, extra=False):
-    rooms = filters(root)
+def register_cases(root, old, extra=False, *, dry_only=False):
+    rooms = {} if dry_only else filters(root)
     if extra:
         rooms = {(f.parent.name,f.stem):f for f in inventory(root,{'QMUL'})
                  if f.stem not in ('x04y06','x04y12')}

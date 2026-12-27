@@ -4,16 +4,22 @@ import { fileGate } from '../../src/audio/session';
 import { summarize, type Probe } from './acousticCandidates';
 import { roomComparison, weakComparison } from './fieldCandidates';
 import { analyzeOffline } from './runner';
+import { reviewNote } from './noteReview';
 
 for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})) {
   const [kind,voice,sr,pcm]=line.split(' ');
   const rate=Number(sr);
-  if (!['room','weak','vowel','personal'].includes(kind) || (voice!=='male' && voice!=='female') ||
+  if (!['room','weak','vowel','personal','note'].includes(kind) || (voice!=='male' && voice!=='female') ||
       ![16000,22050,44100,48000].includes(rate)) throw Error('输入条件无效');
   const preset=voice;
   const buf=Buffer.from(pcm,'base64');
   if (!buf.length || buf.length%4) throw Error('无效 PCM');
   const x=new Float32Array(buf.buffer.slice(buf.byteOffset,buf.byteOffset+buf.length));
+  if(kind==='note') {
+    const frames=await analyzeOffline(x,rate,preset,-60);
+    process.stdout.write(JSON.stringify(reviewNote(x,rate,frames,preset))+'\n');
+    continue;
+  }
   const gate=kind==='room' ? -60 : kind==='personal' ? -54 : fileGate(x,rate);
   const run=(y:Float32Array)=>analyzeOffline(y,rate,preset,gate);
   const base=await run(x);

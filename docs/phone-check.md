@@ -24,11 +24,13 @@
 
 ## 把文件交给本机复核
 
-将原始文件放到 `外部数据根目录下的 phone-inbox`。告诉下一会话文件夹、对应录音条件和时间段即可。录音、报告和标注不要提交 GitHub。USB 拷贝文件即可，不要求开启 USB 调试，也不需要把登录信息交给任何人。
+将原始文件放到仓库外数据目录的 `phone-inbox` 子目录。记录采集条件和实际发声时间段。录音、报告和标注仅在本机保存。USB 拷贝文件即可，无需开启 USB 调试。
 
 不必为了本轮覆盖安装。确需升级时，先在应用外保存 `.vsbackup` 和重要原声。当前调试包与稳定版共用包名，不能直接降级覆盖。禁止为试验卸载旧应用或清空存储。需要在实体手机上代为安装时须先单独确认设备和范围。
 
 ## 开发者复核命令
+
+先在项目根目录设置 `VOCALSCOPE_DATA`，指向上文的外部数据根目录。
 
 PowerShell 7，假设一个目录放同一位男声歌手的 PCM16 WAV。女声改 `female`，多人分目录。拒绝覆盖已有报告。这里使用正式文件门限和两个独立的离线复核流程。
 
@@ -49,3 +51,14 @@ foreach ($f in $files) {
 `base` 是正式离线基线，`whole` 是 R1 整段补检，`segment` 是新增局部补检。`originalRoomRule`、`maleRule` 和 `conservative` 分别是 R1、直接男声复核和保守复核。`changes` 按秒标出保守声区改票或新增音高。`source` 为 `whole`、`local` 或 `register`。补帧结果不会自动送入声区复核。单条文件的多数票不能评价交替发声，需对照实际区间逐段检查。
 
 先核听安静段新增触发，再逐个核对弱音起止和八度错误，最后在人工确认的声区段上记录两个方向的误判。另有双录文件时可用 `npm.cmd run evaluate -- pair "$inbox\system-02-soft.wav" "$inbox\app-02-soft.wav" "$batch\pair.json"` 比较信号。该命令不负责时间对齐。
+
+### 按人工标记复核半秒单音
+
+先在原声中听准起止，记录每段实际声区，再看分析。挑选稳定段内部的半秒，避开起音、换声和尾音。以下秒数只演示格式，运行时换成实测值。沿用上面的目录变量，输出文件必须不存在。
+
+```powershell
+node.exe node_modules/vite-node/vite-node.mjs scripts/evaluation/review-phone.ts "$data" "phone-inbox/04-register.wav" male "$batch/notes.json" --note-starts 0.8 5.8
+if ($LASTEXITCODE) { throw '单音复核失败' }
+```
+
+起点以秒为单位，递增且不重叠，每段至少剩余半秒。支持 16、22.05、44.1 和 48 kHz。额外的 `notes` 采用固定 −60 dB 门限，每段独立分析。`base.pred` 是原判，`pred` 是复核票，`features=null` 表示不满足复核条件。未传参数时沿用旧报告。若误选过渡或静音，请记录为无效，不要为得到期待结论移动窗口。见[实验边界](register-review.md)。

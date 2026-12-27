@@ -1,8 +1,131 @@
-# VocalScope 开发交接（历史技术摘录）
+# 声域视界 VocalScope 开发交接
 
-此版本仅保留技术说明。安装入口和使用方法见 [README](README.md)。
+2026-12-27 · R3 离线研究已冻结 · 当前应用仍是 1.6.0-alpha.1
 
-## 6. 代码位置与改动边界
+## 1. 进度与下一步
+
+**先在离线复盘接入智能弱音补检，再做参考旋律对照、自动移调和分句跟唱。** 不启动 R4，不追查 R3 的 20 次改判，不再增加手写声区阈值。个人核听和同音真假声录制均不作为开发前置条件。
+
+- 产品分支 `feature/v1.6-product` 从本地整理后的 `d3895a6` 建立。稳定版为 v1.5.3，预览版基线为 `bbee518`，第二阶段工具 `b9e0e2e`，R1 `0bc5557`，R2 `3f0ff92`。R3 未发布 alpha.2、合并主干或更新应用默认规则。
+- [R3 男声单音复核](docs/register-review.md) 把七场地的假→胸从 372 降至 280 次，胸→假从 990 降至 850 次，总命中 75.55% → 77.85%。代价是 20 次原本正确的判定变错，其中 19 次是胸声改为假声。不能用文件级结果替代帧级验证。
+- [R2 手机与房间](docs/field-study.md) 的自然电平手机样本补回 507 帧，506 帧与同步参考相差不超过 50 音分。收益集中于同一歌手的 9 个通道录音。分段方案的主要额外收益来自人为制造的强弱交替。真机效果尚待验证。[R1 实验](docs/acoustic-study.md) 保留原始对比。
+- 项目不含语料。R3 没用个人录音、训练权重或正式盲测集。早期工具和数据协议见 [alpha.1 评测](docs/alpha-evaluation.md)、[核听与数据接入](docs/phase2.md) 和 [核听指南](docs/listening-guide.md)。
+
+## 2. 新会话开始时
+
+先核对当前工作树、未提交修改和可用依赖。项目复用 Node 24、PowerShell 7、Python 3.13、NumPy 2.5.3，无新增运行时依赖。Windows 上使用项目已有环境。新机器缺少前端依赖时用 `npm.cmd ci`，避免更新锁文件。所有外部材料都要先确认来源和许可。
+
+产品开发直接看第 4、5 节，按改动范围选择单测、构建与关键冒烟，无需外部语料。以下材料和第 3 节的命令仅供查阅历史实验。预计推断超过 2,000 条或运行超过 10 分钟时，须事先说明目标、耗时与收益并获得用户批准。
+
+历史实验在仓库根目录启动，以下 PowerShell 块共享变量。`VOCALSCOPE_DATA` 为仓库外数据目录，`VOCALSCOPE_CCMUSIC` 为授权单音根目录，`VOCALSCOPE_PYTHON` 为可导入 NumPy 的解释器。
+
+```powershell
+git status -sb
+git diff --stat
+git diff --cached --stat
+git log -6 --oneline
+node.exe --version
+$env:PYTHONUTF8 = '1'
+$env:OPENBLAS_NUM_THREADS = '1'
+$py = $env:VOCALSCOPE_PYTHON
+$data = $env:VOCALSCOPE_DATA
+$old = $env:VOCALSCOPE_CCMUSIC
+if (!$py -or !$data -or !$old) { throw '请在当前终端设置三个外部路径' }
+& $py -B -c "import numpy; print(numpy.__version__)"
+if ($LASTEXITCODE) { throw 'Python 环境异常' }
+$ref = Join-Path $data 'alpha2/field-final'
+$root = Join-Path $data 'register-r3'
+$summary = Join-Path $root 'final/summary.csv'
+if (Test-Path -LiteralPath $summary) {
+    Get-FileHash -LiteralPath $summary
+    Import-Csv -LiteralPath $summary |
+        Where-Object { $_.group -eq 'all' -and $_.arm -in @('base','both') } |
+        Format-Table suite,arm,total,f2c,c2f,hits,fixed,broken
+}
+```
+
+| 外部材料 | 预期内容 |
+| --- | --- |
+| `$old` | train、validation、test 三目录。文件按编号、预设和声区命名。按 validation、test、train 顺序，以采样率和解码后的 PCM 哈希去重。男声共 92、91、275 条。 |
+| `$data/acoustics` | R1 的 verified-files.csv 和其中列出的文件。包含教室十点。 |
+| `$data/acoustic-r2` | R2 的 verified.csv 及已核实的 QMUL、AIR、ESC50、Hannover、VocalSet。共 486 个 WAV。原始音频、索引和清单留在外部目录。 |
+| `$ref` | R2 的 register.jsonl 和 additional.jsonl。重跑时逐条核对 16,030 个基线结果。无这两份时可先按下节重建。 |
+| `$root/air-more` | AIR 子目录下放 OpenSLR 28 的六个原始文件，名称为 `air_type1_air_phone_{corridor,lecture,lecture1}_{hfrp,hhp}.wav` 的六种组合。每份为双声道 PCM16、16 kHz、48,000 个采样帧。核验归档 CRC 后在 air-more 下准备 UTF-8 verified.csv，列为 relative、sha256。相对路径以 AIR/ 开头，使用原始文件的 SHA-256。 |
+| `$root/final`、`$root/replica` | R3 正式复跑的两份结果。confirm、repeat 为初版诊断，不含 reserve，不可混用。 |
+| `$data/phone-inbox` | 采集后待核听的原始 WAV。按歌手分目录，不做降噪、归一化或网络转码。 |
+
+## 3. R3 复现记录（已冻结）
+
+参考数据已经存在时直接运行第二段。下列命令不读取个人原声。每轮用新批次，拒绝覆盖已有文件。协议、逐条特征与报告均写入数据根目录。
+
+```powershell
+# 仅当参考数据缺失时，生成新的 R2 对照并把 $ref 指向它
+$referenceBatch = 'reference-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff')
+& $py -B scripts/evaluation/field_study.py "$data" "$old" $referenceBatch register additional
+if ($LASTEXITCODE) { throw 'R2 对照未完成' }
+$ref = Join-Path $data "alpha2/$referenceBatch"
+```
+
+```powershell
+$batch = 'review-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff')
+$target = Join-Path $root $batch
+foreach ($suite in 'grid','extra','channel','stress','reserve') {
+    & $py -B scripts/evaluation/register_study.py "$data" "$old" $batch $suite
+    if ($LASTEXITCODE) { throw "实验失败 $suite" }
+}
+& $py -B scripts/evaluation/register_summary.py "$target" "$ref"
+if ($LASTEXITCODE) { throw '汇总失败' }
+Get-FileHash "$target/summary.csv"
+```
+
+两次各 26,106 条，分别为 grid 10,534、extra 5,496、channel 3,664、stress 916、reserve 5,496。两轮五份协议、五份 JSONL、265 行 summary.csv 均逐字节一致。汇总 SHA-256 为 `6fb1da986e64b0f5f073fc851057c1fa927cf8e2527d14818c4f61d18783e7f7`。脚本、环境或材料更新后先解释差异。不要为追平哈希改动实验。
+
+- `register_study.py` 通过 `field_study.py` 准备 PCM。真值、文件名、场地和分组保留在 Python 侧。`fieldStudy.ts` 的 note 分支使用原 Worker 和 −60 dB 门限。`noteReview.ts` 只返回独立单音的判定与依据，不写回 PitchFrame。
+- `register_summary.py` 检查重复、缺项、来源跨分组、协议一致性及旧基线漂移。每个 suite 只使用自己的分母。grid 的 all 不含干声。outsidePilot 排除 validation，仍是探索材料。matchedPitch 限同一分组、采样率且相差不超过 25 音分。
+- base 为应用，toChest 和 toFalsetto 各保留一个改判方向，both 为 R3 双向方案，protectChest 为追加的全票胸声保护对照。fixed 和 broken 分别计纠正、新引入的误判。affectedC 和 affectedF 是至少错一次的胸声、假声原声数量。变化区间按原声聚类，不能替代按歌手隔离。
+- R2 其他套件可另用新批次执行 `field_study.py` 的 phone、noise、vowel。R2 原汇总器还要求 personal 输入，R3 不依赖该项。不要用空文件填充缺失数据。
+
+## 4. 后续开发顺序
+
+每阶段先与用户确认范围，验收后再进入下一阶段。沿用现有四页面和浅色样式。
+
+1. **智能弱音补检**。在复盘的「增强弱声」重解析中复用 `gainForWeakFile` 和分段 `recoverWeak`。只处理内存副本，只补缺失帧，保留已有音高、原始录音和默认实时管线。用单测和复盘回归验证补检、静音保护与原声完整性。
+2. **参考旋律对照与自动移调**。用离线 SwiftF0 提取用户导入的清唱参考，估计整体半音偏移、识别低八度并支持手动 ±12 半音。卷帘叠加双轨，分别显示原调偏差和移调后旋律准确度，最多推荐三句一键 AB 循环。验证桌面和 360/390 px 手机布局、旧录音及备份恢复。
+3. **后续练唱体验**。分开展示声区倾向、气声程度与把握度，支持同句历史对比。硬件适配以真机反馈为依据。端侧声区模型待用户另行授权，按歌手隔离数据并核实语料许可。
+
+## 5. 工程验证
+
+```powershell
+npm.cmd test
+if ($LASTEXITCODE) { throw 'Vitest 失败' }
+& $py -B -m unittest discover -s scripts/evaluation -p 'test_*.py'
+if ($LASTEXITCODE) { throw 'Python 测试失败' }
+npm.cmd run build
+if ($LASTEXITCODE) { throw '构建失败' }
+```
+
+R3 历史记录中，28 个 Vitest 文件、159 项测试和 13 项 Python 测试通过。构建通过类型检查、单份 WASM 和 15 项预缓存检查。17 个 Web 资源和现有 alpha.1 APK 内对应资源一致。未重新安装或发布 APK。
+
+浏览器验证使用 Edge，先将 `PLAYWRIGHT_MODULE` 指向已有 Playwright 安装，`PLAYWRIGHT_CHANNEL` 设为 `msedge`。在一个终端执行 `& $py -B -m http.server 5189 --bind 127.0.0.1 --directory dist`。另一终端运行下面命令。只提供 dist 目录，禁止把数据目录用作服务器根目录。
+
+```powershell
+node.exe scripts/smoke-listen.cjs "$data/alpha1/核听任务.json"
+if ($LASTEXITCODE) { throw '核听页失败' }
+node.exe scripts/smoke-capture.cjs 5189
+if ($LASTEXITCODE) { throw '采集失败' }
+node.exe scripts/smoke-web.cjs 5189
+if ($LASTEXITCODE) { throw 'Web 失败' }
+node.exe scripts/smoke-storage.cjs --stress
+if ($LASTEXITCODE) { throw '存储失败' }
+```
+
+R3 当时四组通过。核听页测试需要已授权的本地任务，使用临时浏览器存储。既往 Android 模拟器覆盖升级、存档和导出情况见 [预览版报告](VocalScope-v1.6.0-alpha.1-测试报告.md)。真机待单独验证，调试版与稳定版共用包名，先导出备份。不得为测试卸载、降级或清空存储。
+
+## 6. 发布与隐私
+
+Step 0 核对时仓库为私有，远端默认分支 `feature/v1.6.0-alpha` 保留旧历史。后续开发显式选择 `feature/v1.6-product`。两条历史没有共同祖先，不合并旧历史，不擅自重写历史、强推或更改默认分支。只推送指定分支。按具体文件暂存，检查暂存差异、提交元数据、附件和历史。录音、个人片段统计、曲目、设备身份、路径、逐条标签与特征、备份、日志、密钥和本地接续说明均不入库。Git 忽略规则只防止一部分误操作。
+
+## 7. 代码位置与改动边界
 
 - `src/audio/audioEngine.ts` 管理采集，`src/audio/session.ts` 的 `fileGate` 负责文件门限。`src/audio/workers/pitchWorker.ts` 在离线模式先将输入转至 16 kHz 做 SwiftF0，再在原采样率分析声学特征。降低门限不会改变已经算出的模型置信度。实时和离线临时 Worker 保持隔离。
 - `src/audio/dsp/vocalAcoustics.ts` 计算谐波、倒谱、谐噪比。`registerClassifier.ts` 处理倒谱与谐波证据、个人校准、平滑和待确认。`src/audio/types.ts` 定义声区类型与录音格式。修改公共类型前要考虑历史缓存、复盘、备份和导出。
