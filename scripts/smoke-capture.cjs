@@ -10,10 +10,12 @@ const assert = require('node:assert/strict');
   try {
     const page = await browser.newPage({viewport:{width:360,height:800}});
     page.setDefaultTimeout(12000);
-    const issues = [];
+    const issues = [], failed = [], completed = [];
+    const origin='http://localhost:'+(process.argv[2]||4173);
     page.on('pageerror',e=>issues.push(e.message));
     page.on('console',m=>{ if(m.type()==='error') issues.push(m.text().slice(0,120)); });
-    page.on('requestfailed',r=>issues.push(r.url().slice(0,120)));
+    page.on('requestfailed',r=>failed.push(r));
+    page.on('requestfinished',r=>{if (r.resourceType()==='media') completed.push(r);});
     page.on('response',r=>{if(r.status()>=400) issues.push(r.status());});
     await page.addInitScript(()=>{
       const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
@@ -31,7 +33,7 @@ const assert = require('node:assert/strict');
         return Object.assign(new EventTarget(),{released:false,release:async()=>{window.tokens--;}});
       }}});
     });
-    await page.goto('http://localhost:'+(process.argv[2]||4173));
+    await page.goto(origin);
     const button=name=>page.getByRole('button',{name,exact:true}).first();
     await button('专业模式').click();
     const parameters=page.getByRole('button',{name:/参数设置/});
@@ -71,8 +73,19 @@ const assert = require('node:assert/strict');
     assert.equal(await page.evaluate(()=>window.tokens),0);
     await button('存档与复盘').click();
     await button('逐帧复盘').click();
-    await page.waitForFunction(()=>document.querySelector('audio')?.readyState===4);
-    assert.ok(await page.locator('audio').evaluate(el=>el.duration>=1));
+    await button('播放录音').click();
+    await page.waitForFunction(()=>document.querySelector('audio')?.ended);
+    const played=await page.locator('audio').evaluate(async el=>{
+      const wav=await (await fetch(el.currentSrc)).arrayBuffer();
+      const header=new DataView(wav);
+      return {url:el.currentSrc, duration:el.duration, end:el.currentTime, ready:el.readyState,
+        error:el.error?.code, bytes:wav.byteLength, data:header.getUint32(40,true), rate:header.getUint32(28,true)};
+    });
+    assert.equal(played.ready,4);
+    assert.equal(played.error,undefined);
+    assert.ok(played.duration>=1);
+    assert.equal(played.data+44,played.bytes);
+    assert.ok(Math.abs(played.end-played.data/played.rate)<.001);
     await page.evaluate(()=>{window.testRate=48000;});
     await button('实时检测').click();
     await button('开始检测').click();
@@ -92,6 +105,22 @@ const assert = require('node:assert/strict');
     assert.equal(await disclosure.getAttribute('aria-expanded'),'false');
     await button('停止检测').click();
     await page.waitForFunction(()=>window.tokens===0);
+    // 与 smoke-web 一致。逐个核验 Chromium 暂停的本地预取，必须续传到同一份原声末尾。
+    for (const request of failed) {
+      assert.equal(request.resourceType(),'media');
+      assert.ok(request.url().startsWith('blob:'+origin+'/'));
+      assert.equal(request.url(),played.url);
+      assert.equal(request.failure()?.errorText,'net::ERR_ABORTED');
+      assert.equal(request.headers().range,'bytes=0-');
+      const tail=completed.find(r=>r.url()===played.url && /^bytes=[1-9]\d*-$/.test(r.headers().range));
+      assert.ok(tail,'原声预取中断且未续传');
+      const response=await tail.response();
+      assert.equal(response.status(),206);
+      const offset=Number(tail.headers().range.slice(6,-1));
+      assert.ok(offset<played.bytes);
+      assert.equal(response.headers()['content-range'],'bytes '+offset+'-'+(played.bytes-1)+'/'+played.bytes);
+      console.log('Local WAV resumed at byte',offset,'and played to end',played.end);
+    }
     assert.deepEqual(issues,[]);
     console.log('PASS: capture status, low rate, wake lock, mute/resume, disconnect, retained WAV and reconnect');
   } finally {await browser.close();}
