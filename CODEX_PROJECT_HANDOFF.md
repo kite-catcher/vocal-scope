@@ -9,7 +9,7 @@
 | 项目 | 当前状态 |
 | --- | --- |
 | 原始开发树 | `D:\code\project\vocal-scope`，本地 SHA-1 分支 `feature/v1.6.0-alpha`，本轮代码 `96414a8`，其后为本次交接文档提交。使用 `git log -5 --oneline` 查看最新提交。稳定分支 `main` 仍为 `6c85321`。未合并、未打新标签。 |
-| GitHub | [kite-catcher/vocal-scope](https://github.com/kite-catcher/vocal-scope)，本轮提交分支 `feature/v1.6.0-alpha`。此仓库使用 SHA-256，实验代码对应 `47f6c8e`。本地 SHA-1 与 GitHub 提交号不同，见末节。 |
+| GitHub | [kite-catcher/vocal-scope](https://github.com/kite-catcher/vocal-scope)，本轮提交分支 `feature/v1.6.0-alpha`。本地和远端均使用 SHA-1，保留原始提交号。见末节。 |
 | 产品 | 稳定版 v1.5.3。预览版 1.6.0-alpha.1，应用代码基线 `bd96c40`。`ccc63d5` 增加核听页、导入器和元音统计，`0c53886` 是上轮离线实验 R1，`f22799d` 为当时交接。 |
 | 本轮范围 | R2 离线实验、真机文件复核入口、数据与噪声对照、浏览器测试。应用默认算法、UI、模型、版本号、数据结构不变。未训练权重、未发 alpha.2 安装包。旧 APK 只能用来采音。 |
 | 调试包 | `releases\VocalScope-v1.6.0-alpha.1-debug.apk`，本机保留，不入 Git。包名 `com.vocalscope.app`，版本码 1060001。SHA-256 为 `F51DDB57BF367BB5337FDC26BB9E6846A3E8B142DDFE200B8170BA6247625ECE`。 |
@@ -202,18 +202,16 @@ npm.cmd run evaluate -- dev "$p" "$manifest" "$r\personal-$stamp.json"
 
 历史说明参见 [README](README.md)、[v1.5.2](VocalScope-v1.5.2-测试报告.md)、[v1.5.3](VocalScope-v1.5.3-测试报告.md)、[alpha.1](VocalScope-v1.6.0-alpha.1-测试报告.md)。本文件记录后续状态，旧报告中的未完成事项以本轮核实结果为准。
 
-## 9. GitHub 接续和发布副本
+## 9. GitHub 接续
 
-连接的 GitHub 仓库为公开仓库，本轮仅提交开发分支，不另发 Release。原开发仓库使用 SHA-1，不能直接向该 SHA-256 远端推送。本机保留 `D:\code\project\vocal-scope-github-sha256.git` 作为裸发布副本。两者的提交标题、先后顺序、文件路径和文件字节相同，哈希不同。发布前检查远端分支状态，禁止强推或覆盖他人新提交。
+公开仓库为 [kite-catcher/vocal-scope](https://github.com/kite-catcher/vocal-scope)，开发分支 [feature/v1.6.0-alpha](https://github.com/kite-catcher/vocal-scope/tree/feature/v1.6.0-alpha)。原开发树保留 SHA-1 历史，远端为同一组提交。本次没有合并主干、发标签或上传安装包。
 
-新会话可继续在原开发树工作。若从 GitHub 克隆新工作树，则用其自己的 SHA-256 提交历史，不能按上文 SHA-1 短号直接切换，也不要混用两个工作树。当前批次的本地交付目录含提交号映射。以下命令仅查看现状。后续推送需当次任务授权。
+本轮预检最初遇到同名 SHA-256 空仓库，本机另有一个未发布的临时格式转换副本。随后同名仓库 ID 已变化，复核为 SHA-1。后续只使用原工作树和远端 origin，不要使用 `vocal-scope-github-sha256.git`。推送只在当次任务明确授权后进行，先核对分支和远端，不强推。若 Git 直连超时，确认 Windows 已启用的系统代理，仅在该次 Git 命令中使用其代理设置，不关闭 TLS 校验。
 
 ```powershell
-$pub = 'D:\code\project\vocal-scope-github-sha256.git'
-git rev-parse --show-object-format
-git -C $pub rev-parse --show-object-format
-git -C $pub log -5 --oneline
-git -C $pub ls-remote origin refs/heads/feature/v1.6.0-alpha
+Set-Location 'D:\code\project\vocal-scope'
+git status -sb
+git remote -v
+git log -5 --oneline
+git ls-remote origin refs/heads/feature/v1.6.0-alpha
 ```
-
-使用原开发树接续时，先确认本地开发分支仍以发布时的提交为祖先，以及远端和发布副本一致。需要增量同步时可以在新的临时 SHA-256 裸库中将本地开发分支经 `git fast-export` 和 `git fast-import` 做完整转换，验证旧远端提交为新提交祖先、逐文件核验一致后再做普通快进推送。签名、标签、分叉或独立的远端更改需要专门核查。本轮没有改动原工作树的对象格式或覆盖稳定分支。
