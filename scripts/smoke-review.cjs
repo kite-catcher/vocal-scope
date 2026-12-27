@@ -71,6 +71,27 @@ async function check(page) {
     }
   }
 
+  await page.addInitScript(() => {
+    const proto = CanvasRenderingContext2D.prototype;
+    const stroke = proto.stroke, clear = proto.clearRect, line = proto.lineTo;
+    proto.clearRect = function (...args) {
+      this.canvas.guide = null;
+      return clear.apply(this, args);
+    };
+    proto.lineTo = function (x,y) {
+      if (this.lineWidth === 5 && this.getLineDash().join() === '7,8') {
+        this.lastGuide = {x,y};
+      }
+      return line.call(this,x,y);
+    };
+    proto.stroke = function (...args) {
+      if (this.lineWidth === 5 && this.getLineDash().join() === '7,8') {
+        this.canvas.guide = this.lastGuide;
+        this.lastGuide = null;
+      }
+      return stroke.apply(this,args);
+    };
+  });
   await page.goto(origin);
   await page.getByText('SwiftF0 AI', {exact:true}).first().waitFor();
   await button('存档与复盘').click();
@@ -106,6 +127,75 @@ async function check(page) {
   assert.deepEqual(await csv(), base);
   assert.deepEqual(await download('导出 WAV'), original);
   console.log('PASS: original WAV, CSV, shared recording, recovered',count,'frames, widths 1440/390/360');
+  const panel = page.getByRole('region',{name:'参考旋律对照'});
+  await panel.getByRole('button',{name:/参考旋律/}).click();
+  const file = page.locator('input[aria-label="导入参考清唱"]');
+  const ref = singing(330,false);
+  await file.setInputFiles({name:'test-reference.wav', mimeType:'audio/wav', buffer:ref});
+  await panel.getByText(/test-reference/).waitFor();
+  const canvas = page.locator('.roll-stage canvas');
+  const guide = async () => {
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    return canvas.evaluate(c=>c.guide);
+  };
+  const start = await guide();
+  assert.ok(start && start.y>0, '参考导轨已绘制');
+  await layout('dual');
+  const initial = await guide();
+  await button('参考降低半音').click();
+  const down = await guide();
+  assert.ok(down.y > initial.y, '降调时轨迹向下');
+  await button('原调').click();
+  assert.deepEqual(await guide(),initial);
+  await button('还原移调').click();
+  assert.deepEqual(await guide(),down);
+  for(let i=1;i<12;i++) await button('参考降低半音').click();
+  assert.ok(await button('参考降低半音').isDisabled());
+  await button('原调').click();
+  for(let i=0;i<12;i++) await button('参考升高半音').click();
+  assert.ok(await button('参考升高半音').isDisabled());
+  await button('原调').click();
+  await button('参考延后 0.05 秒').click();
+  assert.ok((await guide()).x > initial.x, '延后时轨迹向右');
+  await button('归零').click();
+  assert.deepEqual(await guide(),initial);
+  await button('参考提前 0.05 秒').click();
+  await button('试听参考').click();
+  const refAudio = page.locator('audio[aria-label="参考原声"]');
+  await page.waitForFunction(()=>document.querySelector('audio[aria-label="参考原声"]').currentTime>.2);
+  const refUrl = await refAudio.evaluate(el=>el.src);
+  assert.ok(await page.locator('audio').first().evaluate(el=>el.paused));
+  await button('播放录音').click();
+  assert.ok(await refAudio.evaluate(el=>el.paused));
+  await button('暂停播放').click();
+  await button('试听参考').click();
+  await page.waitForFunction(()=>document.querySelector('audio[aria-label="参考原声"]').ended);
+  played.add(refUrl);
+  await button('移除参考').click();
+  assert.equal(await guide(),null);
+  assert.equal(await page.locator('audio').count(),1);
+  await panel.getByRole('combobox').selectOption({index:1});
+  await panel.getByText(/参考虚线.*mixed/).waitFor();
+  assert.ok(await guide(), '存档参考可见');
+  await button('参考延后 0.05 秒').click();
+  await page.getByRole('slider', {name:'播放进度'}).press('Home');
+  await button('试听参考').click();
+  await page.waitForFunction(()=>document.querySelector('audio[aria-label="参考原声"]').currentTime > .1);
+  const savedUrl = await refAudio.evaluate(el=>el.src);
+  await page.waitForFunction(()=>document.querySelector('audio[aria-label="参考原声"]').paused);
+  assert.ok(await refAudio.evaluate(el=>el.currentTime >= 3.95 && el.currentTime <= 4 && !el.error));
+  played.add(savedUrl);
+  await button('移除参考').click();
+  const silence = Buffer.from(ref);
+  silence.fill(0,44);
+  await file.setInputFiles({name:'silent.wav',mimeType:'audio/wav',buffer:silence});
+  await panel.getByText(/没有检测到参考音高/).waitFor();
+  assert.equal(await guide(),null);
+  assert.deepEqual(await csv(),base);
+  await button('返回列表').click();
+  await page.getByText(/原声 1 份/).first().waitFor();
+  assert.equal(await button('逐帧复盘').count(),2);
+  console.log('PASS: reference import/archive, guide moves, ±12 bounds, exclusive playback, cleanup, silent input');
   for (const request of aborted) {
     assert.ok(played.has(request.url()));
     const next = complete.find(r => r.url()===request.url() && /^bytes=[1-9]\d*-$/.test(r.headers().range));

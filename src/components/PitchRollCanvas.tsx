@@ -1,5 +1,6 @@
 import { registerLabel } from '../audio/dsp/registerClassifier';
 import { frameAt } from '../audio/session';
+import { firstVisible, type ReferenceMelody } from '../audio/referenceMelody';
 import React, { useEffect, useRef, useState } from 'react';
 import { Crosshair, ZoomIn, ZoomOut, Radio, X } from 'lucide-react';
 import type { CalibrationProfile, PitchFrame } from '../audio/types';
@@ -12,6 +13,8 @@ interface PitchRollCanvasProps {
   /** 实时模式读取引擎缓冲区，复盘模式接收只读曲线。 */
   framesRef?: React.RefObject<readonly PitchFrame[]>;
   frames?: readonly PitchFrame[];
+  reference?: ReferenceMelody | null;
+  takeDuration?: number;
   /** 仅用于触发轻量重绘或指示录制中 */
   isLive?: boolean;
   profile: CalibrationProfile;
@@ -40,6 +43,8 @@ const DEFAULT_TIME_SPAN = 10; // 秒
 export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
   framesRef: liveFrames,
   frames: recordingFrames,
+  reference = null,
+  takeDuration = Infinity,
   isLive = false,
   profile,
   keyRoot,
@@ -76,12 +81,12 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
   const paint = useRef<() => void>(() => {});
   const offlineFrames = useRef<readonly PitchFrame[]>([]);
   const framesRef = liveFrames ?? offlineFrames;
-  const display = useRef({ profile, keyRoot, useSolfege, showHarmonics });
+  const display = useRef({ profile, keyRoot, useSolfege, showHarmonics, reference, takeDuration });
   useEffect(() => {
-    display.current = { profile, keyRoot, useSolfege, showHarmonics };
+    display.current = { profile, keyRoot, useSolfege, showHarmonics, reference, takeDuration };
     offlineFrames.current = recordingFrames ?? [];
     paint.current();
-  }, [profile, keyRoot, useSolfege, showHarmonics, recordingFrames]);
+  }, [profile, keyRoot, useSolfege, showHarmonics, recordingFrames, reference, takeDuration]);
 
   const cursor = useRef({ playheadSec, loopRange, selectedFrame });
   useEffect(() => {
@@ -110,7 +115,7 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
 
   // 自动纵轴贴合本段录音实际音域
   useEffect(() => {
-    // 父组件以录音 ID 为 key。只在切换录音时贴合，不在微调时重置用户缩放。
+    // 切换录音、换参考或移调时贴合双轨，时间调整和声区微调保留缩放。
     if (liveFrames) return;
     const frames = framesRef.current;
     let lo = Infinity;
@@ -121,13 +126,19 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
         if (f.midiFloat > hi) hi = f.midiFloat;
       }
     }
+    if (reference) {
+      for (const p of reference.points) {
+        lo = Math.min(lo, p.midi + reference.semitones);
+        hi = Math.max(hi, p.midi + reference.semitones);
+      }
+    }
     if (Number.isFinite(lo) && Number.isFinite(hi)) {
-      const minM = Math.max(28, Math.floor(lo - 3.5));
-      const maxM = Math.min(96, Math.max(minM + 14, Math.ceil(hi + 3.5)));
+      const minM = Math.max(reference ? 0 : 28, Math.floor(lo - 3.5));
+      const maxM = Math.min(reference ? 127 : 96, Math.max(minM + 14, Math.ceil(hi + 3.5)));
       viewRef.current.midiMin = minM;
       viewRef.current.midiMax = maxM;
     }
-  }, [framesRef, liveFrames]);
+  }, [framesRef, liveFrames, reference?.points, reference?.semitones]);
 
   const applyOverview = () => {
     const frames = framesRef.current;
@@ -169,7 +180,7 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
     const center = (v.midiMin + v.midiMax) * 0.5;
     const height = canvasRef.current?.clientHeight ?? 360;
     const span = Math.max(12, Math.min(54, height / 6.5, (v.midiMax - v.midiMin) * factor));
-    v.midiMin = Math.max(28, Math.min(96 - span, center - span * 0.5));
+    v.midiMin = Math.max(reference ? 0 : 28, Math.min((reference ? 127 : 96) - span, center - span * 0.5));
     v.midiMax = v.midiMin + span;
     paint.current();
   };
@@ -198,7 +209,7 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
     const render = () => {
       rafId = 0;
       const { playheadSec, loopRange, selectedFrame } = cursor.current;
-      const { profile, keyRoot, useSolfege, showHarmonics } = display.current;
+      const { profile, keyRoot, useSolfege, showHarmonics, reference, takeDuration } = display.current;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = canvas.width / dpr;
       const h = canvas.height / dpr;
@@ -374,6 +385,33 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
           ctx.lineTo(x2, plotH);
           ctx.stroke();
         }
+      }
+
+      // 7. 参考导轨独立于实唱数据，静音及跳音处断开。仅遍历当前视窗。
+      if (reference && !isLive) {
+        const { points, offsetSec, semitones } = reference;
+        const start = firstVisible(points, Math.max(0, tStart - .04) - offsetSec);
+        const end = Math.min(tEnd + .04, takeDuration);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(plotX, 0, plotW, plotH);
+        ctx.clip();
+        ctx.strokeStyle = 'rgba(255, 215, 122, 0.88)';
+        ctx.lineWidth = 5;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.setLineDash([7, 8]);
+        ctx.beginPath();
+        for (let i = start; i < points.length; i++) {
+          const p = points[i];
+          const t = p.timeSec + offsetSec;
+          if (t > end) break;
+          const x = timeToX(t), y = midiToY(p.midi + semitones);
+          if (i === start || p.start) ctx.moveTo(x, y);
+          ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
       }
 
       // 8. 绘制实时/回放声区着色音高轨迹线（二分定位可见范围，超流畅）
@@ -627,7 +665,7 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
     const v = viewRef.current;
     const rowHeight = Math.max(1, height) / (v.midiMax - v.midiMin);
     const midi = keyAtPosition(localX, v.midiMax - localY / rowHeight, rowHeight);
-    const safeMidi = Math.max(28, Math.min(96, midi));
+    const safeMidi = Math.max(reference ? 0 : 28, Math.min(reference ? 127 : 96, midi));
     v.activePianoMidi = safeMidi;
     v.activePianoUntil = performance.now() + 450;
     paint.current();
@@ -735,7 +773,7 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
 
     const midiSpan = ds.startMidiMax - ds.startMidiMin;
     const dm = (dy / Math.max(1, rect.height)) * midiSpan;
-    const nextMin = Math.max(28, Math.min(96 - midiSpan, ds.startMidiMin + dm));
+    const nextMin = Math.max(reference ? 0 : 28, Math.min((reference ? 127 : 96) - midiSpan, ds.startMidiMin + dm));
     if (Math.abs(dy) > 5) viewRef.current.manualPitch = true;
     viewRef.current.midiMin = nextMin;
     viewRef.current.midiMax = nextMin + midiSpan;
