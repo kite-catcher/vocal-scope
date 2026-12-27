@@ -5,19 +5,26 @@ export interface MelodyPoint {
   timeSec: number;
   midi: number;
   start: boolean;
+  confidence?: number;
 }
 
-export interface ReferenceMelody {
+export type TimeKnot = { source: number; aligned: number };
+
+export interface Alignment {
+  offsetSec: number;
+  semitones: number;
+  warp?: readonly TimeKnot[];
+}
+
+export interface ReferenceMelody extends Alignment {
   title: string;
   points: readonly MelodyPoint[];
   durationSec: number;
   audio?: Blob;
-  offsetSec: number;
-  semitones: number;
 }
 
 export function makeMelody(
-  frames: readonly Pick<PitchFrame, 'voiced' | 'timeSec' | 'frequencyHz'>[], tuning: number
+  frames: readonly (Pick<PitchFrame, 'voiced' | 'timeSec' | 'frequencyHz'> & {confidence?:number})[], tuning: number
 ): MelodyPoint[] {
   const points: MelodyPoint[] = [];
   let lastTime = -Infinity;
@@ -36,11 +43,30 @@ export function makeMelody(
     const midi = hzToMidi(frequencyHz, tuning);
     const prev = points.at(-1);
     const start = gap || !prev || timeSec - prev.timeSec > .024 || Math.abs(midi - prev.midi) >= 7;
-    points.push({ timeSec, midi, start });
+    points.push({ timeSec, midi, start, confidence: frame.confidence });
     gap = false;
   }
   if (!points.length) throw Error('没有检测到参考音高，请选择清晰的单人清唱。');
   return points;
+}
+
+// 只改变参考时间坐标。映射以外的前奏、尾声维持原速，反向用于试听定位。
+export function mapTime(time: number, warp?: readonly TimeKnot[], inverse = false): number {
+  if (!warp?.length) return time;
+  const from = inverse ? 'aligned' : 'source';
+  const to = inverse ? 'source' : 'aligned';
+  let low = 0, high = warp.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (warp[mid][from] < time) low = mid + 1;
+    else high = mid;
+  }
+  const b = warp[low], a = warp[low-1];
+  if (!a || !b) {
+    const edge = a ?? b;
+    return time + (edge[to] - edge[from]);
+  }
+  return a[to] + (b[to] - a[to]) * (time - a[from]) / (b[from] - a[from]);
 }
 
 export function firstVisible(points: readonly MelodyPoint[], time: number) {

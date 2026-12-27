@@ -448,13 +448,15 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
           if (prev && prev.voiced && f.timeSec - prev.timeSec < 0.08 && Math.abs(f.midiFloat - prev.midiFloat) < 7) {
             const px = timeToX(prev.timeSec);
             const py = midiToY(prev.midiFloat);
-            // 柔光外晕
-            ctx.strokeStyle = color + '28';
-            ctx.lineWidth = 6;
-            ctx.beginPath();
-            ctx.moveTo(px, py);
-            ctx.lineTo(x, y);
-            ctx.stroke();
+            // 双轨重合时，逐帧叠加的外晕会遮住下层金色虚线。
+            if (!reference) {
+              ctx.strokeStyle = color + '28';
+              ctx.lineWidth = 6;
+              ctx.beginPath();
+              ctx.moveTo(px, py);
+              ctx.lineTo(x, y);
+              ctx.stroke();
+            }
             // 核心实线
             ctx.strokeStyle = color;
             ctx.lineWidth = 2.8;

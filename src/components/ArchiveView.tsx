@@ -37,7 +37,7 @@ import {
 } from '../storage/recordingStore';
 import { PitchRollCanvas } from './PitchRollCanvas';
 import { ReferencePanel } from './ReferencePanel';
-import { melodyPitch, overlap, type ReferenceMelody } from '../audio/referenceMelody';
+import { mapTime, melodyPitch, overlap, type ReferenceMelody } from '../audio/referenceMelody';
 
 import { StoragePanel, type StoragePanelProps } from './StoragePanel';
 
@@ -91,6 +91,13 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
   // 复盘播放器状态
   const [playing, setPlaying] = useState<'take' | 'reference' | null>(null);
   const [reference, setReference] = useState<ReferenceMelody | null>(null);
+  const alignedDuration = reference ? mapTime(reference.durationSec, reference.warp) : 0;
+  const guidePoints = useMemo(() => {
+    if (!reference?.warp) return reference?.points;
+    return reference.points.map(p => ({ ...p, timeSec: mapTime(p.timeSec, reference.warp) }));
+  }, [reference?.points, reference?.warp]);
+  const guide = useMemo(() => reference && guidePoints ? { ...reference, points:guidePoints } : null,
+    [reference, guidePoints]);
   const referenceAudio = useRef<HTMLAudioElement>(null);
   const [playheadSec, setPlayheadSec] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
@@ -259,18 +266,18 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     const isRef = playing === 'reference';
     const offset = isRef ? reference?.offsetSec ?? 0 : 0;
     const duration = activeRec?.durationSec ?? 0;
-    const range = isRef && reference ? overlap(duration, reference.durationSec, offset) : null;
+    const range = isRef && reference ? overlap(duration, alignedDuration, offset) : null;
     const loopStart = Math.max(loopRange?.[0] ?? 0, range?.[0] ?? 0);
     const loopEnd = Math.min(loopRange?.[1] ?? duration, range?.[1] ?? duration);
     let raf = 0;
     const tick = () => {
       const el = isRef ? referenceAudio.current : audioRef.current;
       if (el) {
-        const t = el.currentTime + offset;
+        const t = isRef ? mapTime(el.currentTime, reference?.warp) + offset : el.currentTime;
         if (loopRange && loopEnd > loopStart && t >= loopEnd) {
-          el.currentTime = loopStart - offset;
+          el.currentTime = isRef ? mapTime(loopStart - offset, reference?.warp, true) : loopStart;
           setPlayheadSec(loopStart);
-        } else if (isRef && range && reference && reference.durationSec + offset > duration && t >= duration) {
+        } else if (isRef && range && alignedDuration + offset > duration && t >= duration) {
           // 只在实唱先结束时截停。参考先结束时由浏览器正常触发 ended。
           el.pause();
           setPlaying(null);
@@ -284,7 +291,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, loopRange, activeRec?.durationSec, reference]);
+  }, [playing, loopRange, activeRec?.durationSec, reference, alignedDuration]);
 
   const handleImportFile = async (file: File) => {
     const request = generation.current;
@@ -406,7 +413,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     stopPlayback();
     if (playing === source) return;
     const offset = isRef ? reference?.offsetSec ?? 0 : 0;
-    const range = isRef && reference ? overlap(activeRec.durationSec, reference.durationSec, offset) : null;
+    const range = isRef && reference ? overlap(activeRec.durationSec, alignedDuration, offset) : null;
     const begin = Math.max(loopRange?.[0] ?? 0, range?.[0] ?? 0);
     const end = Math.min(loopRange?.[1] ?? activeRec.durationSec, range?.[1] ?? activeRec.durationSec);
     if (begin >= end) {
@@ -414,7 +421,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
       return;
     }
     const start = playheadSec < begin || playheadSec >= end - .01 ? begin : playheadSec;
-    el.currentTime = start - offset;
+    el.currentTime = isRef ? mapTime(start - offset, reference?.warp, true) : start;
     el.playbackRate = playbackRate;
     setPlayheadSec(start);
     setPlaying(source);
@@ -429,7 +436,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     const clamped = Math.max(0, Math.min(activeRec?.durationSec ?? 0, sec));
     setPlayheadSec(clamped);
     if (playing === 'reference' && reference && referenceAudio.current) {
-      const time = clamped - reference.offsetSec;
+      const time = mapTime(clamped - reference.offsetSec, reference.warp, true);
       if (time < 0 || time >= reference.durationSec) {
         referenceAudio.current.pause();
         setPlaying(null);
@@ -467,7 +474,8 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
   const currentAc = currentFrame ? ensureV2Acoustics(currentFrame.acoustics) : null;
   const curVoiced = Boolean(currentFrame?.voiced && currentFrame.midiFloat > 0);
   const curMeta = currentFrame ? REGISTER_META[currentFrame.register.register] : REGISTER_META.unvoiced;
-  const targetPitch = reference ? melodyPitch(reference.points, playheadSec - reference.offsetSec, reference.semitones) : null;
+  const targetPitch = reference ? melodyPitch(reference.points,
+    mapTime(playheadSec - reference.offsetSec, reference.warp, true), reference.semitones) : null;
 
   if (activeRec) {
     const recToExport: PracticeRecording = {
@@ -480,8 +488,8 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
       <div className="flex flex-col gap-3.5">
         {/* 二级复盘导航头 + 精简操作栏 */}
         <div className="rounded-2xl border border-border bg-card p-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex min-w-0 items-start gap-2.5">
+          <div className="grid items-center gap-3 lg:grid-cols-[minmax(0,1fr)_auto]">
+            <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 gap-y-1">
               <button
                 type="button"
                 onClick={() => {
@@ -489,19 +497,20 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   generation.current++;
                   setActiveRec(null);
                 }}
-                className="cursor-pointer inline-flex shrink-0 items-center gap-1 rounded-full bg-bg px-3 py-1.5 text-xs font-medium text-brand hover:bg-[#e7f1ff]"
+                className="inline-flex h-11 cursor-pointer items-center gap-1 rounded-full bg-bg px-3 text-xs font-medium text-[#0058c4] hover:bg-[#e7f1ff]"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 返回列表
               </button>
-              <div className="min-w-0">
-                <h2 className="truncate text-base font-bold tracking-tight text-foreground sm:text-lg">{activeRec.title}</h2>
-                <p className="mt-0.5 text-xs text-muted tabular-nums">
-                  {activeRec.frames.length === 0 && '暂无曲线，可重解析 · '}
-                  {damaged && '旧曲线有时间错位，请重解析 · '}
-                  时长 {activeRec.durationSec.toFixed(1)}s · 稳定音域{' '}
-                  {formatSpanLabel(previewSummary.minMidi, previewSummary.maxMidi)} · 距最近半音平均{' '}
-                  {previewSummary.avgStabilityCents}¢
+              <h2 title={activeRec.title} className="truncate text-base font-bold tracking-tight text-foreground sm:text-lg">{activeRec.title}</h2>
+              <div className="col-span-2 space-y-0.5 text-xs leading-5 text-muted tabular-nums">
+                  {activeRec.frames.length === 0 && <p>暂无曲线，可重解析</p>}
+                  {damaged && <p>旧曲线有时间错位，请重解析</p>}
+                  <p className="flex flex-wrap items-center gap-x-2">
+                    <span>时长 {activeRec.durationSec.toFixed(1)}s</span>
+                    <span>音域 {formatSpanLabel(previewSummary.minMidi, previewSummary.maxMidi)}</span>
+                    <span title="距最近半音的平均距离，不是跟唱评分">距半音均值 {previewSummary.avgStabilityCents}¢</span>
+                  </p>
                   {activeRec.analysis?.recoveredFrames !== undefined && (
                     <span className="block font-medium text-brand">
                       {activeRec.analysis.recoveredFrames > 0
@@ -509,18 +518,17 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                         : '智能补检未发现可补音高'}
                     </span>
                   )}
-                </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className={`grid gap-2 lg:min-w-[380px] ${activeRec.audioBlob ? 'grid-cols-[1.35fr_1fr_1fr]' : 'grid-cols-1'}`}>
               {activeRec.audioBlob && (
                 <button
                   type="button"
                   disabled={reanalyzing}
                   onClick={() => void handleReanalyzeWithLatestEngine()}
                   title="重新分析原音频并保留原存档"
-                  className="cursor-pointer inline-flex items-center gap-1.5 rounded-full bg-[#e7f1ff] px-3.5 py-1.5 text-xs font-semibold text-[#0058c4] hover:bg-[#d8e8ff] disabled:opacity-50"
+                  className="inline-flex h-11 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full bg-[#e7f1ff] text-xs font-semibold text-[#0058c4] hover:bg-[#d8e8ff] disabled:opacity-50"
                 >
                   {reanalyzing ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -534,9 +542,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 type="button"
                 disabled={exporting}
                 onClick={() => void onExport(recToExport, 'csv')}
-                className="min-h-10 disabled:opacity-50 disabled:cursor-wait cursor-pointer inline-flex items-center gap-1.5 rounded-full border border-border bg-white px-3.5 py-1.5 text-xs font-medium text-foreground hover:bg-bg"
+                className="inline-flex h-11 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border border-border bg-white text-xs font-medium text-foreground hover:bg-bg disabled:cursor-wait disabled:opacity-50"
               >
-                <FileSpreadsheet className="h-3.5 w-3.5 text-muted" />
+                <FileSpreadsheet className="hidden h-3.5 w-3.5 text-muted min-[380px]:block" />
                 导出 CSV
               </button>
               {activeRec.audioBlob && (
@@ -544,9 +552,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   type="button"
                   disabled={exporting}
                   onClick={() => void onExport(activeRec, 'wav')}
-                  className="min-h-10 disabled:opacity-50 disabled:cursor-wait cursor-pointer inline-flex items-center gap-1.5 rounded-full border border-border bg-white px-3.5 py-1.5 text-xs font-medium text-foreground hover:bg-bg"
+                  className="inline-flex h-11 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border border-border bg-white text-xs font-medium text-foreground hover:bg-bg disabled:cursor-wait disabled:opacity-50"
                 >
-                  <Download className="h-3.5 w-3.5 text-muted" />
+                  <Download className="hidden h-3.5 w-3.5 text-muted min-[380px]:block" />
                   导出 WAV
                 </button>
               )}
@@ -605,11 +613,12 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         {/* 主复盘工作区：左侧画布+导览+播放器，右侧同步声带状态+5ms 微调重算 */}
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
           <div className="flex flex-col gap-2.5 lg:col-span-8 xl:col-span-9">
-            <ReferencePanel key={activeRec.id} takeId={activeRec.id} duration={activeRec.durationSec}
+            <ReferencePanel key={`reference-${activeRec.id}`} takeId={activeRec.id} duration={activeRec.durationSec}
+              takeFrames={activeRec.frames}
               recordings={recordings} profile={previewProfile} tuning={activeRec.analysis?.a4Hz ?? settings.a4Hz}
               threshold={activeRec.analysis?.confidenceThreshold ?? settings.confidenceThreshold}
               reference={reference} onChange={next => {
-                if (next?.audio !== reference?.audio || next?.offsetSec !== reference?.offsetSec) {
+                if (next?.audio !== reference?.audio || next?.offsetSec !== reference?.offsetSec || next?.warp !== reference?.warp) {
                   referenceAudio.current?.pause();
                   setPlaying(current => current === 'reference' ? null : current);
                 }
@@ -618,7 +627,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
             <PitchRollCanvas
               key={activeRec.id}
               frames={previewFrames}
-              reference={reference}
+              reference={guide}
               takeDuration={activeRec.durationSec}
               isLive={false}
               profile={previewProfile}
@@ -675,7 +684,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 <audio ref={referenceAudio} preload="none" className="hidden" aria-label="参考原声"
                   onEnded={() => {
                     setPlaying(null);
-                    setPlayheadSec(Math.min(activeRec.durationSec, reference.durationSec + reference.offsetSec));
+                    setPlayheadSec(Math.min(activeRec.durationSec, alignedDuration + reference.offsetSec));
                   }}/>
               )}
               <div className="flex flex-wrap items-center gap-3">

@@ -1,10 +1,10 @@
 # 声域视界 VocalScope 开发交接
 
-2026-12-27 · R3 离线研究已冻结 · v1.6.0-alpha.3 参考旋律双轨对照
+2026-12-27 · R3 离线研究已冻结 · v1.6.0-alpha.4 自动对齐、移调与音准评价
 
 ## 1. 进度与下一步
 
-**alpha.2 已接入智能弱音补检，alpha.3 已接入参考双轨、手动移调和时间微调。** 下一阶段经确认再做自动对齐、调差估计、覆盖率与评分。不启动 R4，不追查 R3 的 20 次改判，不再增加手写声区阈值。个人核听和同音真假声录制均不作为开发前置条件。
+**alpha.2 已接入智能弱音补检，alpha.3 已接入参考双轨，alpha.4 已加入自动对齐、移调、低八度识别和音准评价。** 下一阶段经确认再做薄弱句定位与 AB 循环跟唱。不启动 R4，不追查 R3 的 20 次改判，不再增加手写声区阈值。个人核听和同音真假声录制均不作为开发前置条件。
 
 - 产品分支 `feature/v1.6-product` 从本地整理后的 `d3895a6` 建立。稳定版为 v1.5.3，预览版基线为 `bbee518`，第二阶段工具 `b9e0e2e`，R1 `0bc5557`，R2 `3f0ff92`。R3 未发布 alpha.2、合并主干或更新应用默认规则。
 - [R3 男声单音复核](docs/register-review.md) 把七场地的假→胸从 372 降至 280 次，胸→假从 990 降至 850 次，总命中 75.55% → 77.85%。代价是 20 次原本正确的判定变错，其中 19 次是胸声改为假声。不能用文件级结果替代帧级验证。
@@ -90,7 +90,9 @@ Get-FileHash "$target/summary.csv"
 每阶段先与用户确认范围，验收后再进入下一阶段。沿用现有四页面和浅色样式。
 
 1. **智能弱音补检（已接入）**。复盘「增强弱声」在旧门限基础上调用 `src/audio/weakRecovery.ts`。仅 SwiftF0 离线补检，保留已有音高和原始电平。可选 `analysis.recoveredFrames` 为相对原增强增加的帧数。用 `scripts/smoke-review.cjs` 验证复盘和原声完整性。
-2. **参考旋律对照**。alpha.3 用 `ReferencePanel` 选择清唱或其他存档，`referenceMelody.ts` 换算导轨，`PitchRollCanvas` 只绘制可见区，`ArchiveView` 管理互斥试听。参考只在当前复盘有效，平移与 ±12 半音设置不写回存档。后续 alpha.4 先验证时间对齐和低八度识别，分别展示原调偏差、移调后准确度和覆盖率。证据不足时不评分。后续再做薄弱句定位与 AB 循环跟唱。
+2. **参考旋律对照（已接入）**。用 `ReferencePanel` 选择清唱或其他存档，`melodyWorker.ts` 在本机调用 `melodyComparison.ts`。先对稳定有声帧估计起点、整体速度和 ±12 半音调差，再用受限的动态时间规整处理局部速度变化。保留绝对八度。只有一处长音吻合、旋律或调差不稳定时不自动移调和评分。`referenceMelody.ts` 的双向时间映射供导轨、试听定位、光标和评分共用。`ArchiveView` 保持原声互斥试听，`PitchRollCanvas` 只画可见区。设置和结果不写回存档。
+   - 原调与当前调分别按 ±50 音分统计命中，分母均为全部有效参考帧。实唱低置信、缺唱或超出录音范围不计命中。有效重叠少于 50 帧或不足 45% 时不评分。偏差为可比帧的有符号中位数。匹配度只作提示。
+   - 录音另存后，参考面板与卷帘必须使用不同的 React key，防止旧面板残留。窄屏自动匹配后收起调节区，保留评分与试听。
 3. **后续练唱体验**。分开展示声区倾向、气声程度与把握度，支持同句历史对比。硬件适配以真机反馈为依据。端侧声区模型待用户另行授权，按歌手隔离数据并核实语料许可。
 
 ## 5. 工程验证
@@ -109,17 +111,17 @@ R3 历史记录中，28 个 Vitest 文件、159 项测试和 13 项 Python 测�
 浏览器验证使用 Edge，先将 `PLAYWRIGHT_MODULE` 指向已有 Playwright 安装，`PLAYWRIGHT_CHANNEL` 设为 `msedge`。在一个终端执行 `& $py -B -m http.server 5189 --bind 127.0.0.1 --directory dist`。另一终端运行下面命令。只提供 dist 目录，禁止把数据目录用作服务器根目录。
 
 ```powershell
-node.exe scripts/smoke-listen.cjs "$data/alpha1/核听任务.json"
-if ($LASTEXITCODE) { throw '核听页失败' }
 node.exe scripts/smoke-capture.cjs 5189
 if ($LASTEXITCODE) { throw '采集失败' }
 node.exe scripts/smoke-web.cjs 5189
 if ($LASTEXITCODE) { throw 'Web 失败' }
+node.exe scripts/smoke-review.cjs 5189
+if ($LASTEXITCODE) { throw '复盘对照失败' }
 node.exe scripts/smoke-storage.cjs --stress
 if ($LASTEXITCODE) { throw '存储失败' }
 ```
 
-R3 当时四组通过。核听页测试需要已授权的本地任务，使用临时浏览器存储。既往 Android 模拟器覆盖升级、存档和导出情况见 [预览版报告](VocalScope-v1.6.0-alpha.1-测试报告.md)。真机待单独验证，调试版与稳定版共用包名，先导出备份。不得为测试卸载、降级或清空存储。
+alpha.4 本地验证通过 31 个 Vitest 文件的 181 项测试、13 项 Python 测试、类型检查、构建与单份 WASM 检查。Edge 覆盖复盘、整站、采集与存储，另验证 20 条三分钟合成录音备份恢复。Android 15 临时模拟器从 alpha.3 覆盖升级，保留旧存档，复测弱声另存和低八度参考对照。合成信号验证功能，不代表真人清唱准确率。调试版与稳定版共用包名，先导出备份。不得为测试卸载、降级或清空存储。历史核听页测试仅适用于已授权的独立研究，不是产品发版前置条件。
 
 ## 6. 发布与隐私
 

@@ -30,6 +30,23 @@ function singing(frequency, weak) {
   return wav;
 }
 
+// 独立合成多段频率测试信号。实唱与参考的时间、基频均不同。
+function steps(semitones, delay, scale) {
+  const wav = singing(220,false);
+  const levels = [260, 215, 330, 252, 369, 320, 247, 296];
+  for(let i=0;i<4*48000;i++) {
+    const sec=(i/48000-delay)/scale;
+    const index=Math.floor(sec/.38);
+    const hz=levels[index];
+    const within=sec-index*.38;
+    const amp=hz ? Math.max(0,Math.min(1,(within-.025)/.02,(.36-within)/.02)) : 0;
+    const phase=2*Math.PI*(hz||0)*2**(semitones/12)*i/48000;
+    const signal=Math.sin(phase)+.42*Math.sin(2*phase)+.3*Math.sin(3*phase)+.23*Math.sin(4*phase);
+    wav.writeInt16LE(Math.round(amp*10000*signal),44+i*2);
+  }
+  return wav;
+}
+
 async function check(page) {
   const origin = 'http://localhost:' + (Number(process.argv[2]) || 4173);
   const errors = [], aborted = [], played = new Set(), complete = [];
@@ -119,6 +136,21 @@ async function check(page) {
   await page.getByText('智能补检新增 '+(count*.016).toFixed(2)+' 秒音高',{exact:false}).waitFor();
   assert.deepEqual(await download('导出 WAV'), original);
   await layout('weak');
+  const headerCheck = async width => {
+    await page.setViewportSize({width, height:800});
+    const actionBoxes = await Promise.all(['重解析并另存','导出 CSV','导出 WAV'].map(name=>button(name).boundingBox()));
+    const back = await button('返回列表').boundingBox();
+    const title = await page.getByRole('heading',{name:'mixed · 弱声增强',exact:true}).boundingBox();
+    const info = await page.getByText(/智能补检新增/).last().boundingBox();
+    const panels = await page.getByRole('region',{name:'参考旋律对照'}).count();
+    console.log('review geometry',width,panels,actionBoxes.map(r=>[r.y,r.height]));
+    assert.equal(panels,1);
+    assert.equal(await page.locator('.roll-stage canvas').count(),1);
+    assert.ok(actionBoxes.every(r=>Math.abs(r.y-actionBoxes[0].y)<1 && r.height===actionBoxes[0].height && r.height>=44));
+    assert.ok(Math.abs((title.y+title.height/2)-(back.y+back.height/2))<1);
+    assert.ok(Math.abs(info.x-back.x)<1);
+  };
+  for (const width of [1440,390,360]) await headerCheck(width);
   await button('返回列表').click();
   await page.getByText(/原声 1 份/).first().waitFor();
   await page.getByRole('heading',{name:'mixed',exact:true}).locator('..').locator('..')
@@ -133,6 +165,7 @@ async function check(page) {
   const ref = singing(330,false);
   await file.setInputFiles({name:'test-reference.wav', mimeType:'audio/wav', buffer:ref});
   await panel.getByText(/test-reference/).waitFor();
+  await panel.getByText(/暂不评分/).waitFor();
   const canvas = page.locator('.roll-stage canvas');
   const guide = async () => {
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -196,6 +229,52 @@ async function check(page) {
   await page.getByText(/原声 1 份/).first().waitFor();
   assert.equal(await button('逐帧复盘').count(),2);
   console.log('PASS: reference import/archive, guide moves, ±12 bounds, exclusive playback, cleanup, silent input');
+  const takeName = '同一句的练习记录 · 保持原音频和标题的长名称测试';
+  await page.locator('input[accept*="audio"]').setInputFiles({
+    name:takeName+'.wav', mimeType:'audio/wav', buffer:steps(-4,.56,1.08)
+  });
+  await page.getByRole('heading',{name:takeName,exact:true}).waitFor();
+  const longTitle = await page.getByRole('heading',{name:takeName,exact:true}).boundingBox();
+  const back = await button('返回列表').boundingBox();
+  assert.ok(longTitle.x>back.x+back.width && longTitle.x+longTitle.width<=360);
+  const takeCsv = await csv();
+  const expand = panel.getByRole('button',{name:/参考旋律/});
+  await expand.click();
+  const evaluation = panel.getByRole('region',{name:'音准评价'});
+  const metrics = async () => (await evaluation.locator('dd').allTextContents()).map(parseFloat);
+  for (const [key, expected] of [[0,'实唱低 4 个半音'], [8,'实唱低 1 个八度']]) {
+    await file.setInputFiles({name:'对照清唱.wav',mimeType:'audio/wav',buffer:steps(key,.08,1)});
+    await evaluation.getByText(expected,{exact:true}).waitFor();
+    assert.equal(await expand.getAttribute('aria-expanded'),'false');
+    const [raw, shifted, coverage] = await metrics();
+    console.log(expected, {raw,shifted,coverage});
+    assert.ok(raw<5 && shifted>85 && coverage>=shifted);
+    assert.ok(await guide());
+    assert.ok((await canvas.boundingBox()).y < 400);
+    await button('全曲').click();
+    await layout(key ? 'octave':'compare');
+    await expand.click();
+    await button('原调').click();
+    assert.equal((await metrics())[1],raw);
+    await button('恢复自动').click();
+    assert.equal((await metrics())[1],shifted);
+    await button('关闭自动对齐').click();
+    await button('应用自动对齐').click();
+    assert.equal((await metrics())[1],shifted);
+    await layout(key ? 'octave-open':'compare-open');
+  }
+  await page.getByRole('slider',{name:'播放进度'}).press('Home');
+  await button('试听参考').click();
+  await page.waitForFunction(()=>document.querySelector('audio[aria-label="参考原声"]').currentTime>.15);
+  const autoAudio = await refAudio.evaluate(el=>el.src);
+  const delta = await page.evaluate(()=>Number(document.querySelector('[aria-label="播放进度"]').value)
+    -document.querySelector('audio[aria-label="参考原声"]').currentTime);
+  assert.ok(delta>.3 && delta<.7, '对齐后的参考播放头偏移 '+delta);
+  await page.waitForFunction(()=>document.querySelector('audio[aria-label="参考原声"]').paused);
+  played.add(autoAudio);
+  await button('移除参考').click();
+  assert.deepEqual(await csv(), takeCsv);
+  console.log('PASS: aligned audio, original pitch, automatic shifts and octave, score reset, unchanged take');
   for (const request of aborted) {
     assert.ok(played.has(request.url()));
     const next = complete.find(r => r.url()===request.url() && /^bytes=[1-9]\d*-$/.test(r.headers().range));

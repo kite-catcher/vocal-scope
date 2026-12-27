@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Pause, Play, Upload, X } from 'lucide-react';
 import { vocalAudioEngine } from '../audio/audioEngine';
-import { makeMelody, overlap, type ReferenceMelody } from '../audio/referenceMelody';
-import type { CalibrationProfile } from '../audio/types';
+import { makeMelody, mapTime, overlap, type MelodyPoint, type ReferenceMelody } from '../audio/referenceMelody';
+import { evaluatePitch, type Match } from '../audio/melodyComparison';
+import type { MelodyRequest } from '../audio/workers/melodyWorker';
+import type { CalibrationProfile, PitchFrame } from '../audio/types';
 import { loadAudio, loadRecording, type RecordingMeta } from '../storage/recordingStore';
 
 interface Props {
   takeId: string;
+  takeFrames: readonly PitchFrame[];
   duration: number;
   recordings: RecordingMeta[];
   profile: CalibrationProfile;
@@ -20,18 +23,33 @@ interface Props {
 
 const control = 'inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-1 rounded-xl px-2.5 text-xs font-medium text-[#0058c4] hover:bg-[#e7f1ff] disabled:cursor-default disabled:text-muted disabled:opacity-60';
 const signed = (n:number, places=0) => (n > 0 ? '+' : '') + n.toFixed(places);
+const percent = (n:number) => Math.round(n*100) + '%';
+
+function describeShift(n:number) {
+  if (n === 0) return '实唱接近原调';
+  const direction = n < 0 ? '低' : '高';
+  return Math.abs(n) === 12 ? `实唱${direction} 1 个八度` : `实唱${direction} ${Math.abs(n)} 个半音`;
+}
 
 export function ReferencePanel({
-  takeId, duration, recordings, profile, tuning, threshold, reference, onChange, playing, onPlay,
+  takeId, takeFrames, duration, recordings, profile, tuning, threshold, reference, onChange, playing, onPlay,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [lastShift, setLastShift] = useState(0);
+  const [comparison, setComparison] = useState<{take:MelodyPoint[]; match:Match} | null>(null);
+  const worker = useRef<Worker | null>(null);
+  const match = comparison?.match;
+  const score = useMemo(() => comparison?.match.ok && reference
+    ? evaluatePitch(comparison.take, reference.points, reference) : null, [comparison,reference]);
   const fileRef = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLElement>(null);
   const generation = useRef(0);
-  useEffect(() => () => { generation.current++; }, []);
+  useEffect(() => () => {
+    generation.current++;
+    worker.current?.terminate();
+  }, []);
   useEffect(() => {
     if (reference && window.matchMedia('(max-width: 639px)').matches) {
       panel.current?.scrollIntoView({ block: 'start' });
@@ -60,7 +78,37 @@ export function ReferencePanel({
       }
       if (request !== generation.current) return;
       if (!overlap(duration, result.durationSec, 0)) throw Error('录音时长异常，请先重解析。');
-      setLastShift(0);
+      let take: MelodyPoint[] = [];
+      let estimate: Match;
+      try {
+        take = makeMelody(takeFrames, tuning);
+        if (!result.points.some(p => (p.confidence ?? 1) >= .6)) {
+          throw Error('参考音高置信度不足。');
+        }
+        setProgress(-1);
+        const job = new Worker(new URL('../audio/workers/melodyWorker.ts', import.meta.url), {type:'module'});
+        worker.current = job;
+        estimate = await new Promise<Match>((resolve,reject) => {
+          job.onmessage = (e:MessageEvent<Match>) => resolve(e.data);
+          job.onerror = e => reject(Error(e.message || '自动对齐线程启动失败。'));
+          job.onmessageerror = () => reject(Error('无法读取对齐结果。'));
+          job.postMessage({ take, reference: result.points } satisfies MelodyRequest);
+        });
+      } catch (err) {
+        estimate = {ok:false,reason:'自动对齐不可用。' + (err instanceof Error ? err.message : String(err))};
+      } finally {
+        if (generation.current === request) {
+          worker.current?.terminate();
+          worker.current = null;
+        }
+      }
+      if (request !== generation.current) return;
+      setComparison({take,match:estimate});
+      if (estimate.ok) {
+        result = { ...result, offsetSec:estimate.offsetSec, semitones:estimate.semitones, warp:estimate.warp };
+        if (window.matchMedia('(max-width: 639px)').matches) setOpen(false);
+      }
+      setLastShift(result.semitones);
       onChange(result);
     } catch (err) {
       if (request === generation.current) setError('参考加载失败。' + (err instanceof Error ? err.message : String(err)));
@@ -73,6 +121,8 @@ export function ReferencePanel({
   const options = recordings.filter(item => item.id !== takeId && item.frameCount > 0);
   const shift = reference?.semitones ?? 0;
   const offset = reference?.offsetSec ?? 0;
+  const alignedDuration = reference ? mapTime(reference.durationSec, reference.warp) : 0;
+  const automatic = match?.ok && reference?.warp===match.warp && offset===match.offsetSec && shift===match.semitones;
   const changeShift = (n:number) => {
     if (!reference || n < -12 || n > 12) return;
     if (n !== 0) setLastShift(n);
@@ -80,9 +130,9 @@ export function ReferencePanel({
   };
   const changeTime = (n:number) => {
     const value = Math.round(n*100)/100;
-    if (reference && overlap(duration, reference.durationSec, value)) onChange({...reference, offsetSec:value});
+    if (reference && overlap(duration, alignedDuration, value)) onChange({...reference, offsetSec:value});
   };
-  const summary = reference && (shift ? signed(shift)+' 半音' : '原调') + ' · ' + signed(offset,2) + ' 秒';
+  const summary = reference && (shift ? signed(shift)+' 半音' : '原调') + ' · ' + signed(offset,2) + 's';
 
   return (
     <section ref={panel} aria-label="参考旋律对照" className="min-w-0 scroll-mt-20 rounded-2xl border border-border bg-card px-3">
@@ -92,7 +142,7 @@ export function ReferencePanel({
           onClick={() => setOpen(!open)}>
           {open ? <ChevronUp className="h-4 w-4 shrink-0"/> : <ChevronDown className="h-4 w-4 shrink-0"/>}
           <span className="shrink-0">参考旋律</span>
-          <span className="truncate font-normal text-muted">{busy ? `读取中 ${Math.round(progress*100)}%` : summary || '导入清唱或选择存档'}</span>
+          <span className="truncate font-normal text-muted">{busy ? progress<0 ? '自动对齐中…' : `读取中 ${Math.round(progress*100)}%` : summary || '导入清唱或选择存档'}</span>
         </button>
         {reference && <>
           {reference.audio && <button type="button" className={control+' bg-[#e7f1ff]'} onClick={onPlay}
@@ -101,6 +151,9 @@ export function ReferencePanel({
           </button>}
           <button type="button" aria-label="移除参考" className={control} onClick={() => {
             generation.current++;
+            worker.current?.terminate();
+            worker.current = null;
+            setComparison(null);
             setProgress(null);
             setError('');
             onChange(null);
@@ -108,6 +161,35 @@ export function ReferencePanel({
         </>}
       </div>
       {error && <p role="alert" className="mb-2 break-words text-xs text-red-700">{error}</p>}
+      {reference && match && (
+        <div className="border-t border-border pb-2 text-xs" aria-label="音准评价" role="region" aria-live="polite">
+          {match.ok ? <>
+            <div className="flex flex-wrap items-center justify-between gap-x-2 py-1">
+              <div>
+                <strong className="block text-sm">{describeShift(match.semitones)}</strong>
+                <span className="text-muted">{automatic ? '自动对齐 · 匹配度'+match.strength : '已手动调整'}</span>
+              </div>
+              {automatic && !open ? <button type="button" className={control} onClick={()=>setOpen(true)}>手动微调</button>
+                : <button type="button" className={control} disabled={automatic || busy} onClick={() => {
+                setLastShift(match.semitones);
+                onChange({ ...reference, offsetSec:match.offsetSec, semitones:match.semitones, warp:match.warp });
+              }}>恢复自动</button>}
+            </div>
+            {score ? <>
+              <dl className="grid grid-cols-3 divide-x divide-border rounded-xl bg-bg py-2 text-center tabular-nums">
+                <div><dt className="text-muted">原调命中</dt><dd className="text-base font-semibold">{percent(score.original)}</dd></div>
+                <div><dt className="text-muted">当前调命中</dt><dd className="text-base font-semibold text-[#0058c4]">{percent(score.adjusted)}</dd></div>
+                <div><dt className="text-muted">有效覆盖</dt><dd className="text-base font-semibold">{percent(score.coverage)}</dd></div>
+              </dl>
+              <p className="mt-1 flex flex-wrap gap-x-3 text-muted tabular-nums">
+                <span>原调偏差 {signed(score.biasCents)} 音分</span>
+                {shift !== 0 && <span>当前偏差 {signed(score.biasCents-shift*100)} 音分</span>}
+              </p>
+              {open && <p className="mt-1 text-muted">偏差取中位数。±50 音分内算命中，漏唱计入总数。</p>}
+            </> : <p className="text-muted">有效重叠不足，暂不评分。请恢复自动或微调时间。</p>}
+          </> : <p className="pt-2 text-muted">{match.reason} 暂不评分，可手动对照。</p>}
+        </div>
+      )}
       <div id="reference-options" hidden={!open} className="border-t border-border pb-2 pt-2">
         <div className="flex items-center gap-2">
           <input ref={fileRef} type="file" className="hidden" accept="audio/*,.wav" aria-label="导入参考清唱"
@@ -145,7 +227,7 @@ export function ReferencePanel({
             </div>
             <div className="flex items-center justify-between text-xs">
               <span>参考时间</span>
-              <button type="button" className={control} aria-label="参考提前 0.05 秒" disabled={offset-.05<=-reference.durationSec}
+              <button type="button" className={control} aria-label="参考提前 0.05 秒" disabled={offset-.05<=-alignedDuration}
                 onClick={()=>changeTime(offset-.05)}>−</button>
               <span className="w-16 text-center font-semibold tabular-nums">{signed(offset,2)} 秒</span>
               <button type="button" className={control} aria-label="参考延后 0.05 秒" disabled={offset+.05>=duration}
@@ -154,9 +236,13 @@ export function ReferencePanel({
             </div>
           </div>
           <input type="range" aria-label="平移参考时间" className="h-6 w-full cursor-pointer accent-brand"
-            min={-Math.max(0,Math.ceil(reference.durationSec*20)-1)/20} max={Math.max(0,Math.ceil(duration*20)-1)/20}
+            min={-Math.max(0,Math.ceil(alignedDuration*20)-1)/20} max={Math.max(0,Math.ceil(duration*20)-1)/20}
             step={.05} value={offset} onChange={e=>changeTime(Number(e.target.value))}/>
-          <p className="text-xs text-muted">向右延后参考。移调只改变虚线，{reference.audio ? '试听保留原音。' : '此存档无原声。'}</p>
+          {match?.ok && <button type="button" className={control} aria-pressed={!reference.warp} onClick={() => {
+            onChange({ ...reference, offsetSec:reference.warp ? 0 : match.offsetSec,
+              warp:reference.warp ? undefined : match.warp });
+          }}>{reference.warp ? '关闭自动对齐' : '应用自动对齐'}</button>}
+          <p className="text-xs text-muted">右移延后参考。移调影响导轨和评分，{reference.audio ? '试听用原音。' : '此存档无原声。'}</p>
         </> : <p className="mt-2 text-xs text-muted">请选择单人清唱。参考仅用于本次复盘，不会写入存档。</p>}
       </div>
     </section>
