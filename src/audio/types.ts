@@ -131,6 +131,8 @@ export interface PracticeRecording {
   analysis?: {
     originalGateDb: number;
     enhanced: boolean;
+    /** 相比仅降低门限多补出的音高帧数，旧档及 YIN 分析无此字段。 */
+    recoveredFrames?: number;
     a4Hz: number;
     confidenceThreshold: number;
     profile: CalibrationProfile;

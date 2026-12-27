@@ -81,6 +81,8 @@ function validMeta(v: unknown): v is RecordingMeta {
   if (v.analysis === undefined) return true;
   if (!numeric(v.analysis, 'originalGateDb', 'a4Hz', 'confidenceThreshold') ||
       typeof v.analysis.enhanced !== 'boolean') return false;
+  const count = v.analysis.recoveredFrames;
+  if (count !== undefined && (!v.analysis.enhanced || !byteCount(count) || count > v.frameCount)) return false;
   const profile = v.analysis.profile;
   return numeric(profile, 'minMidi', 'maxMidi', 'passaggioLowMidi', 'passaggioHighMidi', 'noiseFloorDb') &&
     typeof profile.id === 'string' && typeof profile.name === 'string' &&

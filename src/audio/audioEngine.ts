@@ -15,6 +15,7 @@ export interface AudioEngineCallbacks {
 }
 
 export interface OfflineAnalysisResult {
+  recoveredFrames?: number;
   gateDb: number;
   frames: PitchFrame[];
   engine: PitchEngineName;
@@ -354,13 +355,13 @@ export class VocalAudioEngine {
     a4Hz: number,
     confidenceThreshold: number,
     onProgress?: (p: number) => void,
-    gateOverride?: number
+    gateOverride?: number, enhanceWeak = false
   ): Promise<OfflineAnalysisResult> {
     // 排队后再解码，任意时刻最多保留一个离线模型和一份解码缓冲。
     const lifetime = this.lifetime;
     const job = this.offlineQueue.then(() => {
       if (lifetime !== this.lifetime) throw new Error('分析已取消');
-      return this.analyzeQueued(file, profile, a4Hz, confidenceThreshold, lifetime, onProgress, gateOverride);
+      return this.analyzeQueued(file, profile, a4Hz, confidenceThreshold, lifetime, onProgress, gateOverride, enhanceWeak);
     });
     this.offlineQueue = job.then(() => undefined, () => undefined);
     return job;
@@ -368,7 +369,7 @@ export class VocalAudioEngine {
 
   private async analyzeQueued(
     file: Blob, profile: CalibrationProfile, a4Hz: number, confidenceThreshold: number,
-    lifetime: number, onProgress?: (p: number) => void, gateOverride?: number
+    lifetime: number, onProgress?: (p: number) => void, gateOverride?: number, enhanceWeak = false
   ): Promise<OfflineAnalysisResult> {
     const arrayBuf = await file.arrayBuffer();
     const AudioCtxCtor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -414,7 +415,7 @@ export class VocalAudioEngine {
               }
               if (data.error) this.callbacks.onOfflineWarning?.('本次离线分析使用 YIN。' + data.error);
               worker.postMessage({
-                type: 'analyze_offline', requestId, gateDb, samples: mono,
+                type: 'analyze_offline', requestId, gateDb, enhanceWeak, samples: mono,
                 sampleRate: decoded.sampleRate, profile, a4Hz, confidenceThreshold,
               } satisfies WorkerRequest, [mono.buffer]);
               break;
@@ -422,7 +423,7 @@ export class VocalAudioEngine {
               onProgress?.(data.progress);
               break;
             case 'offline_result':
-              resolve({ frames: data.frames, engine: data.engine, durationSec: data.durationSec,
+              resolve({ frames: data.frames, recoveredFrames: data.recoveredFrames, engine: data.engine, durationSec: data.durationSec,
                 gateDb, sampleRate: decoded.sampleRate, audioBlob });
               break;
             case 'error':

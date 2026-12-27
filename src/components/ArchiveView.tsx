@@ -308,7 +308,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
       };
       const res = await vocalAudioEngine.analyzeAudioFile(
         activeRec.audioBlob, analysis.profile, analysis.a4Hz, analysis.confidenceThreshold,
-        setAnalyzeProgress, reviewGate(originalGateDb, enhance)
+        setAnalyzeProgress, reviewGate(originalGateDb, enhance), enhance
       );
       const updated: RecordingDetail = {
         ...activeRec,
@@ -316,7 +316,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         id: `review-${Date.now()}`,
         createdAt: Date.now(),
         title: activeRec.title.replace(/ · (弱声增强|重解析)$/, '') + (enhance ? ' · 弱声增强' : ' · 重解析'),
-        analysis,
+        analysis: { ...analysis, recoveredFrames: res.recoveredFrames },
         ...summarizeFrames(res.frames),
         durationSec: res.durationSec,
         frames: res.frames,
@@ -446,6 +446,13 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   时长 {activeRec.durationSec.toFixed(1)}s · 稳定音域{' '}
                   {formatSpanLabel(previewSummary.minMidi, previewSummary.maxMidi)} · 距最近半音平均{' '}
                   {previewSummary.avgStabilityCents}¢
+                  {activeRec.analysis?.recoveredFrames !== undefined && (
+                    <span className="block font-medium text-brand">
+                      {activeRec.analysis.recoveredFrames > 0
+                        ? `智能补检新增 ${(activeRec.analysis.recoveredFrames * 0.016).toFixed(2)} 秒音高`
+                        : '智能补检未发现可补音高'}
+                    </span>
+                  )}
                 </p>
               </div>
             </div>
@@ -506,10 +513,10 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                     <span className="ios-switch-thumb" />
                   </span>
                 </button>
-                <span className="font-medium text-foreground">增强弱声</span>
+                <span className="shrink-0 font-medium text-foreground">增强弱声</span>
                 <span className="text-muted tabular-nums">
-                  门限 {reviewGate(activeRec.analysis?.originalGateDb ?? -60, enhance)} dBFS
-                  {!activeRec.analysis && '（旧档）'}{enhance && ' · 可能收环境声'}
+                  {enhance ? '智能补检 · 可能收环境声' : `门限 ${activeRec.analysis?.originalGateDb ?? -60} dBFS`}
+                  {!activeRec.analysis && '（旧档）'}
                 </span>
               </div>
 

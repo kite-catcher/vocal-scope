@@ -1,6 +1,8 @@
 // 离线 R2 复核。继续使用 R1 的弱音条件和补帧约束，不写回 PitchFrame。
 import type { AcousticFeatures } from '../../src/audio/types';
-import { gainForWeakFile, recoverWeak, reviewRoom, type Probe } from './acousticCandidates';
+import { prepareWeakInput, recoverWeak } from '../../src/audio/weakRecovery';
+export { localGain } from '../../src/audio/weakRecovery';
+import { reviewRoom, type Probe } from './acousticCandidates';
 
 export type FieldFrame = Probe & {
   acoustics: Pick<AcousticFeatures,'h1h2RobustDb'|'harmonicEnergyRatioDb'|'upperHarmonicRatioDb'>;
@@ -45,56 +47,11 @@ export function guardMale(source:FieldFrame[],r1:Probe[],preset:'male'|'female')
   return result;
 }
 
-// 40 ms 分块寻找整段弱音。每块仍需通过 R1 的峰值与能量波动检查。
-// 在局部区域两端各用 20 ms 过渡，保留前后正常电平的原采样。
-function regions(x:Float32Array,rate:number) {
-  const width=Math.round(.04*rate), eligible=[];
-  if (width<1) throw Error('采样率无效');
-  let start=-1;
-  for (let i=0;i<=x.length;i+=width) {
-    let power=0;
-    const full=i+width<=x.length;
-    if (full) for (let j=i;j<i+width;j++) power+=x[j]*x[j];
-    const db=10*Math.log10(power/width);
-    if (db>=-80 && db< -48) {
-      if (start<0) start=i;
-    } else if (start>=0) {
-      const gain=gainForWeakFile(x.subarray(start,i),rate);
-      if (gain>0) eligible.push({start,end:i,gain});
-      start=-1;
-    }
-  }
-  return eligible;
-}
-
-export function localGain(x:Float32Array,rate:number,mask?:Uint8Array) {
-  const zones=regions(x,rate);
-  if (!zones.length) return null;
-  const result=x.slice();
-  for (const {start,end,gain} of zones) {
-    const factor=10**(gain/20);
-    for(let i=start;i<end;i++) {
-      const weight=Math.min(1,(i-start)/(.02*rate),(end-i-1)/(.02*rate));
-      result[i]*=1+weight*(factor-1);
-    }
-    // 仅允许局部增益内部补帧，避免推理上下文影响相邻声音。
-    if (mask) mask.fill(1,Math.ceil((start/rate+.02)/.016),Math.ceil((end/rate-.02)/.016));
-  }
-  return result;
-}
-
 export async function weakComparison(x:Float32Array,rate:number,base:Probe[],run:(y:Float32Array)=>Promise<Probe[]>) {
-  const gain=gainForWeakFile(x,rate);
-  if (gain>0) {
-    const multiplier=10**(gain/20);
-    const r1=recoverWeak(base,await run(x.map(v=>v*multiplier)));
-    return {r1,r2:r1,gain,local:false};
-  }
-  const mask=new Uint8Array(base.length);
-  const boosted=localGain(x,rate,mask);
-  if (!boosted) return {r1:base,r2:base,gain,local:false};
-  const added=recoverWeak(base,await run(boosted));
-  return {r1:base,r2:base.map((f,i)=>mask[i] ? added[i] : f),gain,local:true};
+  const input=prepareWeakInput(x,rate,base.length);
+  if (!input) return {r1:base,r2:base,gain:0,local:false};
+  const r2=recoverWeak(base,await run(input.samples),input.mask);
+  return {r1:input.mask ? base : r2,r2,gain:input.gain,local:!!input.mask};
 }
 
 /** 只把原本证据不足的男声假声帧交给 R1，胸声需在同音段内已有冲突。 */

@@ -1,3 +1,4 @@
+import { prepareWeakInput, recoverWeak } from '../weakRecovery';
 import { captureGate, nativeSample } from '../session';
 import * as ort from 'onnxruntime-web/wasm';
 import type {
@@ -61,6 +62,7 @@ export type WorkerRequest =
     }
   | {
       type: 'analyze_offline';
+      enhanceWeak?: boolean;
       gateDb?: number;
       requestId: string;
       samples: Float32Array;
@@ -90,6 +92,7 @@ export type WorkerResponse =
     }
   | {
       type: 'offline_result';
+      recoveredFrames?: number;
       requestId: string;
       frames: PitchFrame[];
       engine: PitchEngineName;
@@ -437,6 +440,128 @@ async function processRealtimeQueue(): Promise<void> {
   }
 }
 
+async function analyzeOfflineFrames(
+  samples: Float32Array, sampleRate: number, profile: CalibrationProfile,
+  tuning: number, threshold: number, gateDb: number, report: (progress: number) => void
+): Promise<PitchFrame[]> {
+  const audio16k = resampleOffline(samples, sampleRate, MODEL_SR);
+  const totalFrames = Math.max(1, Math.floor(audio16k.length / HOP));
+  const offlinePitch = new Float32Array(totalFrames);
+  const offlineConf = new Float32Array(totalFrames);
+  const offlineLoud = new Float32Array(totalFrames);
+
+  // 严格按照官方 WINDOW_FRAMES=1875, LEFT=11, LOOKAHEAD=10 批处理推理
+  for (let start = 0; start < totalFrames; start += WINDOW_FRAMES) {
+    const end = Math.min(start + WINDOW_FRAMES, totalFrames);
+    const left = Math.max(0, start - LEFT_FRAMES);
+    const winStart = left * HOP;
+    const winEnd = end < totalFrames ? Math.min(audio16k.length, (end + LOOKAHEAD_OFFLINE) * HOP) : audio16k.length;
+    const window = audio16k.subarray(winStart, winEnd);
+
+    const part =
+      activeEngine === 'swiftf0' && session
+        ? await runSwiftF0(window, fmin, fmax)
+        : runYinFallback(window, fmin, fmax);
+
+    const relStart = start - left;
+    const count = end - start;
+    for (let i = 0; i < count; i++) {
+      const srcIdx = relStart + i;
+      offlinePitch[start + i] = srcIdx < part.pitch.length ? part.pitch[srcIdx] : 0;
+      offlineConf[start + i] = srcIdx < part.confidence.length ? part.confidence[srcIdx] : 0;
+      offlineLoud[start + i] = srcIdx < part.loudness.length ? part.loudness[srcIdx] : -100;
+    }
+
+    report(0.5 * (end / totalFrames));
+  }
+
+  // 逐帧使用原生采样率 48–80 ms居中窗口计算声学特征与声区分类
+  const classifier = new RegisterClassifier(profile);
+  const frames: PitchFrame[] = [];
+
+  const progressStep = Math.max(1, Math.floor(totalFrames / 20));
+
+  for (let i = 0; i < totalFrames; i++) {
+    const timeSec = i * FRAME_PERIOD;
+    const centerSample = Math.round(timeSec * sampleRate);
+    const conf = offlineConf[i];
+    const hz = centeredPitch(offlinePitch, offlineConf, i, threshold);
+    const voiced = conf >= threshold && hz >= fmin && hz <= fmax && offlineLoud[i] >= gateDb;
+    const halfWin = analysisRadius(sampleRate,voiced ? hz : 0);
+    const sStart = Math.max(0, centerSample - halfWin);
+    const sEnd = Math.min(samples.length, centerSample + halfWin);
+    const win = samples.subarray(sStart, sEnd);
+
+    const acoustics = acousticAnalyzer.analyze(win, sampleRate, voiced ? hz : 0);
+
+    frames.push(
+      buildFrame(
+        timeSec,
+        hz,
+        conf,
+        offlineLoud[i],
+        acoustics,
+        classifier,
+        activeEngine,
+        gateDb, undefined, tuning, threshold
+      )
+    );
+
+    if (i % progressStep === 0 || i === totalFrames - 1) {
+      report(0.5 + 0.5 * ((i + 1) / totalFrames));
+    }
+  }
+
+  // 离线清理持续 < 3 帧（<48ms）且前后无声的孤立短噪点（吸气/擦音/爆破音残留）
+  let runStart = -1;
+  for (let i = 0; i <= frames.length; i++) {
+    const isV = i < frames.length && frames[i].voiced;
+    if (isV && runStart === -1) {
+      runStart = i;
+    } else if (!isV && runStart !== -1) {
+      if (i - runStart < 3) {
+        for (let k = runStart; k < i; k++) {
+          frames[k] = {
+            ...frames[k],
+            voiced: false,
+            frequencyHz: 0,
+            midiFloat: 0,
+            noteName: '--',
+            cents: 0,
+            register: { ...UNVOICED_ESTIMATION },
+          };
+        }
+      }
+      runStart = -1;
+    }
+  }
+  return frames;
+}
+
+// 增益只帮助找音高。新增帧用原采样重新测量，已有帧连同声区和时间戳原样保留。
+function restoreOriginalLevels(
+  samples: Float32Array, rate: number, profile: CalibrationProfile,
+  base: PitchFrame[], merged: PitchFrame[]
+) {
+  const classifier = new RegisterClassifier(profile);
+  let count = 0;
+  for (let i = 0; i < merged.length; i++) {
+    const frame = merged[i];
+    if (frame === base[i]) {
+      classifier.classify(frame.acoustics, frame.midiFloat, frame.confidence, frame.voiced);
+      continue;
+    }
+    const center = Math.round(frame.timeSec * rate);
+    const radius = analysisRadius(rate, frame.frequencyHz);
+    const window = samples.subarray(Math.max(0, center - radius), center + radius);
+    const acoustics = acousticAnalyzer.analyze(window, rate, frame.frequencyHz);
+    const register = classifier.classify(acoustics, frame.midiFloat, frame.confidence, true);
+    merged[i] = { ...frame, acoustics, register, loudnessDb: base[i].loudnessDb };
+    count++;
+  }
+  return count;
+}
+
 async function handleOfflineAnalysis(
   requestId: string,
   samples: Float32Array,
@@ -444,7 +569,8 @@ async function handleOfflineAnalysis(
   profileOverride?: CalibrationProfile,
   tuning = a4Hz,
   threshold = confidenceThreshold,
-  gateDb = -60
+  gateDb = -60,
+  enhanceWeak = false
 ): Promise<void> {
   try {
     if (initPromise) await initPromise;
@@ -453,105 +579,27 @@ async function handleOfflineAnalysis(
     }
     post({ type: 'offline_progress', requestId, progress: 0.05 });
 
-    const audio16k = resampleOffline(samples, sampleRate, MODEL_SR);
-    const totalFrames = Math.max(1, Math.floor(audio16k.length / HOP));
-    const offlinePitch = new Float32Array(totalFrames);
-    const offlineConf = new Float32Array(totalFrames);
-    const offlineLoud = new Float32Array(totalFrames);
-
-    // 严格按照官方 WINDOW_FRAMES=1875, LEFT=11, LOOKAHEAD=10 批处理推理
-    for (let start = 0; start < totalFrames; start += WINDOW_FRAMES) {
-      const end = Math.min(start + WINDOW_FRAMES, totalFrames);
-      const left = Math.max(0, start - LEFT_FRAMES);
-      const winStart = left * HOP;
-      const winEnd = end < totalFrames ? Math.min(audio16k.length, (end + LOOKAHEAD_OFFLINE) * HOP) : audio16k.length;
-      const window = audio16k.subarray(winStart, winEnd);
-
-      const part =
-        activeEngine === 'swiftf0' && session
-          ? await runSwiftF0(window, fmin, fmax)
-          : runYinFallback(window, fmin, fmax);
-
-      const relStart = start - left;
-      const count = end - start;
-      for (let i = 0; i < count; i++) {
-        const srcIdx = relStart + i;
-        offlinePitch[start + i] = srcIdx < part.pitch.length ? part.pitch[srcIdx] : 0;
-        offlineConf[start + i] = srcIdx < part.confidence.length ? part.confidence[srcIdx] : 0;
-        offlineLoud[start + i] = srcIdx < part.loudness.length ? part.loudness[srcIdx] : -100;
-      }
-
-      const ratio = 0.05 + 0.45 * (end / totalFrames);
-      post({ type: 'offline_progress', requestId, progress: ratio });
-    }
-
-    // 逐帧使用原生采样率 48–80 ms居中窗口计算声学特征与声区分类
-    const classifier = new RegisterClassifier(profileOverride ?? currentProfile);
-    const frames: PitchFrame[] = [];
-
-    const progressStep = Math.max(1, Math.floor(totalFrames / 20));
-
-    for (let i = 0; i < totalFrames; i++) {
-      const timeSec = i * FRAME_PERIOD;
-      const centerSample = Math.round(timeSec * sampleRate);
-      const conf = offlineConf[i];
-      const hz = centeredPitch(offlinePitch, offlineConf, i, threshold);
-      const voiced = conf >= threshold && hz >= fmin && hz <= fmax && offlineLoud[i] >= gateDb;
-      const halfWin = analysisRadius(sampleRate,voiced ? hz : 0);
-      const sStart = Math.max(0, centerSample - halfWin);
-      const sEnd = Math.min(samples.length, centerSample + halfWin);
-      const win = samples.subarray(sStart, sEnd);
-
-      const acoustics = acousticAnalyzer.analyze(win, sampleRate, voiced ? hz : 0);
-
-      frames.push(
-        buildFrame(
-          timeSec,
-          hz,
-          conf,
-          offlineLoud[i],
-          acoustics,
-          classifier,
-          activeEngine,
-          gateDb, undefined, tuning, threshold
-        )
-      );
-
-      if (i % progressStep === 0 || i === totalFrames - 1) {
-        post({
-          type: 'offline_progress',
-          requestId,
-          progress: 0.5 + 0.5 * ((i + 1) / totalFrames),
-        });
+    const profile = profileOverride ?? currentProfile;
+    const smart = enhanceWeak && activeEngine === 'swiftf0';
+    const report = (progress: number) => post({ type: 'offline_progress', requestId, progress });
+    const base = await analyzeOfflineFrames(samples, sampleRate, profile, tuning, threshold, gateDb,
+      p => report(0.05 + (smart ? 0.45 : 0.95) * p));
+    let frames = base;
+    let recoveredFrames = smart ? 0 : undefined;
+    if (smart && base.some(f => !f.voiced)) {
+      const input = prepareWeakInput(samples, sampleRate, base.length);
+      if (input && (!input.mask || base.some((f, i) => !f.voiced && input.mask?.[i]))) {
+        const boosted = await analyzeOfflineFrames(input.samples, sampleRate, profile, tuning, threshold, gateDb,
+          p => report(0.5 + 0.45 * p));
+        frames = recoverWeak(base, boosted, input.mask);
+        recoveredFrames = restoreOriginalLevels(samples, sampleRate, profile, base, frames);
       }
     }
-
-    // 离线清理持续 < 3 帧（<48ms）且前后无声的孤立短噪点（吸气/擦音/爆破音残留）
-    let runStart = -1;
-    for (let i = 0; i <= frames.length; i++) {
-      const isV = i < frames.length && frames[i].voiced;
-      if (isV && runStart === -1) {
-        runStart = i;
-      } else if (!isV && runStart !== -1) {
-        if (i - runStart < 3) {
-          for (let k = runStart; k < i; k++) {
-            frames[k] = {
-              ...frames[k],
-              voiced: false,
-              frequencyHz: 0,
-              midiFloat: 0,
-              noteName: '--',
-              cents: 0,
-              register: { ...UNVOICED_ESTIMATION },
-            };
-          }
-        }
-        runStart = -1;
-      }
-    }
+    if (smart) report(1);
 
     post({
       type: 'offline_result',
+      recoveredFrames,
       requestId,
       frames,
       engine: activeEngine,
@@ -620,7 +668,8 @@ async function handleOfflineAnalysis(
         msg.profile,
         msg.a4Hz,
         msg.confidenceThreshold,
-        msg.gateDb
+        msg.gateDb,
+        msg.enhanceWeak
       );
       break;
   }

@@ -34,6 +34,17 @@ describe('录音备份格式', () => {
     expect(result.audio.size).toBe(1);
     expect(await result.audio.get('shared')?.text()).toBe('test');
   });
+  it('旧档与智能补检档共用原声，拒绝超过帧数的补检计数', async () => {
+    const { snapshot } = fixture();
+    const meta = snapshot.records[1].meta;
+    if (!meta.analysis) throw Error('缺少测试快照');
+    meta.analysis = { ...meta.analysis, enhanced: true, recoveredFrames: 0 };
+    const restored = await decodeBackup(await encodeBackup(snapshot));
+    expect(restored.records.map(r => r.meta.analysis?.recoveredFrames)).toEqual([undefined, 0]);
+    expect(restored.audio.size).toBe(1);
+    meta.analysis.recoveredFrames = 2;
+    await expect(decodeBackup(await encodeBackup(snapshot))).rejects.toThrow();
+  });
   it('从系统文件恢复时，原声与曲线脱离文件提供方，能独立落盘', async () => {
     const { snapshot } = fixture();
     const file = new File([await encodeBackup(snapshot)], '录音.vsbackup');
