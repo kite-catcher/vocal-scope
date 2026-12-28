@@ -52,27 +52,25 @@ function coarse(take:Track, ref:Track) {
   const scales = new Set([1, .8, .85, .9, .95, 1.05, 1.1, 1.15, 1.2, 1.25]);
   if (ratio>=.8 && ratio<=1.25) scales.add(ratio);
   const probes = sample(ref,420);
-  // 搜索范围比可用移调范围宽。超界调差也要参与比较，防止靠错开一个音强行入围。
-  const limit=16;
-  const votes = new Float64Array(limit*2+1);
+  // 只为观测到的相邻整数分配票桶。任意固定上限都可能丢掉超界的真实解。
+  const votes = new Map<number,number>();
   let best = { merit: -1, scale:1, origin:start, shift:0 };
   const candidates: (typeof best)[]=[];
   function consider(scale:number, origin:number) {
-    votes.fill(0);
+    votes.clear();
     for (const p of probes) {
       const pitch=nearest(take,origin + (p.timeSec-first)*scale);
       if (pitch===null) continue;
       const delta=pitch-p.midi;
-      const center=Math.round(delta);
-      for (let n=center-1; n<=center+1; n++) {
-        if (Math.abs(n)<=limit) votes[n+limit]+=Math.max(0,1-Math.abs(delta-n));
-      }
+      const lower=Math.floor(delta), fraction=delta-lower;
+      votes.set(lower,(votes.get(lower) ?? 0)+1-fraction);
+      if (fraction) votes.set(lower+1,(votes.get(lower+1) ?? 0)+fraction);
     }
     const edgePenalty = .012 * (Math.min(2,Math.abs(origin-start)) + Math.min(2,Math.abs(origin+span*scale-end)));
-    for (let i=0;i<votes.length;i++) {
-      const merit=votes[i]/probes.length-edgePenalty-.008*Math.abs(1-scale);
+    for (const [shift,weight] of votes) {
+      const merit=weight/probes.length-edgePenalty-.008*Math.abs(1-scale);
       if (merit<best.merit-.03) continue;
-      const candidate={merit,scale,origin,shift:i-limit};
+      const candidate={merit,scale,origin,shift};
       candidates.push(candidate);
       if (merit>best.merit) best=candidate;
     }

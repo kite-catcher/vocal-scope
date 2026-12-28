@@ -32,6 +32,19 @@ function match(take:MelodyPoint[], reference=ref) {
 }
 
 describe('参考旋律对齐', () => {
+  it.each([-17,17])('超出原内部搜索边界的 %i 半音也不能挪动一个音冒充八度', delta=>{
+    const reference=Array.from({length:240},(_,i)=>({
+      timeSec:i*.016, midi:47+5*Math.floor(i/40),confidence:.98,start:i===0,
+    }));
+    const take=reference.map(p=>({...p,midi:p.midi+delta}));
+    const m=compareMelodies(take,reference);
+    expect(m.ok).toBe(false);
+    if (!m.ok) expect(m.reason).toMatch(/范围|超出/);
+    const control=match(reference.map(p=>({...p,midi:p.midi+Math.sign(delta)*12})),reference);
+    expect(control.m.semitones).toBe(Math.sign(delta)*12);
+    expect(control.score.adjusted).toBeGreaterThanOrEqual(.95);
+  });
+
   for (const direction of [1,-1]) {
     it.each([-14,-13,-12,0,12,13,14])(`等距${direction>0?'上行':'下行'}整体移调 %i，不能用错位掩盖越界`, delta => {
       const reference=Array.from({length:400},(_,i)=>({
