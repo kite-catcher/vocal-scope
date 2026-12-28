@@ -38,6 +38,7 @@ import {
 import { PitchRollCanvas } from './PitchRollCanvas';
 import { ReferencePanel } from './ReferencePanel';
 import { mapTime, melodyPitch, overlap, type ReferenceMelody } from '../audio/referenceMelody';
+import { initialLoop, loopPosition, playableRange } from '../audio/loopRange';
 
 import { StoragePanel, type StoragePanelProps } from './StoragePanel';
 
@@ -266,32 +267,49 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     const isRef = playing === 'reference';
     const offset = isRef ? reference?.offsetSec ?? 0 : 0;
     const duration = activeRec?.durationSec ?? 0;
-    const range = isRef && reference ? overlap(duration, alignedDuration, offset) : null;
-    const loopStart = Math.max(loopRange?.[0] ?? 0, range?.[0] ?? 0);
-    const loopEnd = Math.min(loopRange?.[1] ?? duration, range?.[1] ?? duration);
+    const el = isRef ? referenceAudio.current : audioRef.current;
+    const range = playableRange(duration,loopRange,isRef ? overlap(duration,alignedDuration,offset) : undefined);
+    if (!el || !range) {
+      el?.pause();
+      setPlaying(null);
+      return;
+    }
+    const [begin,end] = range;
     let raf = 0;
-    const tick = () => {
-      const el = isRef ? referenceAudio.current : audioRef.current;
-      if (el) {
-        const t = isRef ? mapTime(el.currentTime, reference?.warp) + offset : el.currentTime;
-        if (loopRange && loopEnd > loopStart && t >= loopEnd) {
-          el.currentTime = isRef ? mapTime(loopStart - offset, reference?.warp, true) : loopStart;
-          setPlayheadSec(loopStart);
-        } else if (isRef && range && alignedDuration + offset > duration && t >= duration) {
-          // 只在实唱先结束时截停。参考先结束时由浏览器正常触发 ended。
-          el.pause();
+    let active = true;
+    // 媒体自然结束会先暂停。帧回调和 ended 共用同一边界检查，忽略过期事件。
+    const sync = () => {
+      if (!active || el.seeking) return;
+      const t = isRef ? mapTime(el.currentTime,reference?.warp)+offset : el.currentTime;
+      if (loopRange && (el.ended || t>=end || t<begin-.001)) {
+        const restart = el.ended;
+        el.currentTime = isRef ? mapTime(begin-offset,reference?.warp,true) : begin;
+        setPlayheadSec(begin);
+        if (restart) void el.play().catch(error => {
+          if (!active || error.name==='AbortError') return;
           setPlaying(null);
-          setPlayheadSec(range[1]);
-          return;
-        } else {
-          setPlayheadSec(t);
-        }
+          onError('循环播放失败。'+String(error));
+        });
+      } else if (el.ended || (isRef && alignedDuration+offset>duration && t>=end)) {
+        el.pause();
+        setPlaying(null);
+        setPlayheadSec(end);
+      } else {
+        setPlayheadSec(t);
       }
+    };
+    const tick = () => {
+      sync();
       raf = requestAnimationFrame(tick);
     };
+    el.addEventListener('ended',sync);
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [playing, loopRange, activeRec?.durationSec, reference, alignedDuration]);
+    return () => {
+      active = false;
+      cancelAnimationFrame(raf);
+      el.removeEventListener('ended',sync);
+    };
+  }, [playing, loopRange, activeRec?.durationSec, reference, alignedDuration, onError]);
 
   const handleImportFile = async (file: File) => {
     const request = generation.current;
@@ -414,14 +432,13 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     stopPlayback();
     if (playing === source) return;
     const offset = isRef ? reference?.offsetSec ?? 0 : 0;
-    const range = isRef && reference ? overlap(activeRec.durationSec, alignedDuration, offset) : null;
-    const begin = Math.max(loopRange?.[0] ?? 0, range?.[0] ?? 0);
-    const end = Math.min(loopRange?.[1] ?? activeRec.durationSec, range?.[1] ?? activeRec.durationSec);
-    if (begin >= end) {
-      onError('参考与循环段没有重叠，请调整参考时间或关闭循环。');
+    const range = playableRange(activeRec.durationSec,loopRange,
+      isRef ? overlap(activeRec.durationSec,alignedDuration,offset) : undefined);
+    if (!range) {
+      onError(isRef && loopRange ? '参考与循环段没有重叠，请调整参考时间或关闭循环。' : '没有可播放的音频区间。');
       return;
     }
-    const start = playheadSec < begin || playheadSec >= end - .01 ? begin : playheadSec;
+    const start = loopPosition(playheadSec,range);
     el.currentTime = isRef ? mapTime(start - offset, reference?.warp, true) : start;
     el.playbackRate = playbackRate;
     setPlayheadSec(start);
@@ -434,7 +451,10 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
   };
 
   const seekTo = useCallback((sec: number) => {
-    const clamped = Math.max(0, Math.min(activeRec?.durationSec ?? 0, sec));
+    const duration = activeRec?.durationSec ?? 0;
+    const range = playableRange(duration,loopRange,playing==='reference' && reference
+      ? overlap(duration,alignedDuration,reference.offsetSec) : undefined);
+    const clamped = loopRange && range ? loopPosition(sec,range) : Math.max(0, Math.min(duration, sec));
     setPlayheadSec(clamped);
     if (playing === 'reference' && reference && referenceAudio.current) {
       const time = mapTime(clamped - reference.offsetSec, reference.warp, true);
@@ -445,7 +465,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     } else if (audioRef.current) {
       audioRef.current.currentTime = clamped;
     }
-  }, [activeRec?.durationSec, playing, reference]);
+  }, [activeRec?.durationSec, playing, reference, alignedDuration, loopRange]);
 
   const handleSaveNote = async (rec: RecordingMeta) => {
     try {
@@ -677,16 +697,11 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 <audio
                   ref={audioRef}
                   src={audioUrl}
-                  onEnded={() => { setPlaying(null); setPlayheadSec(activeRec.durationSec); }}
                   className="hidden"
                 />
               )}
               {reference?.audio && (
-                <audio ref={referenceAudio} preload="none" className="hidden" aria-label="参考原声"
-                  onEnded={() => {
-                    setPlaying(null);
-                    setPlayheadSec(Math.min(activeRec.durationSec, alignedDuration + reference.offsetSec));
-                  }}/>
+                <audio ref={referenceAudio} preload="none" className="hidden" aria-label="参考原声"/>
               )}
               <div className="flex flex-wrap items-center gap-3">
                 <button
@@ -746,18 +761,8 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => {
-                      if (loopRange) {
-                        setLoopRange(null);
-                      } else {
-                        const a = Math.max(0, playheadSec);
-                        const b = Math.min(
-                          activeRec.durationSec,
-                          a + Math.min(6, Math.max(2, activeRec.durationSec - a))
-                        );
-                        setLoopRange([a, b]);
-                      }
-                    }}
+                    disabled={!loopRange && ((!audioUrl && !reference?.audio) || !initialLoop(playheadSec,activeRec.durationSec))}
+                    onClick={() => setLoopRange(loopRange ? null : initialLoop(playheadSec,activeRec.durationSec))}
                     className={`cursor-pointer inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
                       loopRange
                         ? 'bg-[#e7f1ff] text-[#0058c4]'

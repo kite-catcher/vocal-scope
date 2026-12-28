@@ -118,6 +118,36 @@ async function check(page) {
   const toggle = page.getByRole('switch',{name:'增强弱声'});
   assert.equal(await toggle.getAttribute('aria-checked'), 'false');
   const base = await csv();
+  const progress = page.getByRole('slider',{name:'播放进度'});
+  const rate = page.getByLabel('播放倍速');
+  async function repeatThree(audio,reference) {
+    await progress.press('End');
+    await button('AB 循环').click();
+    const loop = button('循环 2.0–4.0s');
+    assert.equal(await loop.count(),1,'末尾开启循环应取最后两秒');
+    await rate.selectOption(reference?'0.5':'1');
+    await button(reference?'试听参考':'播放录音').click();
+    await progress.fill('1');
+    await audio.evaluate(el=>{
+      el.turns=0;
+      let nearEnd=false;
+      el.addEventListener('timeupdate',()=>{
+        if (el.currentTime>3.5) nearEnd=true;
+        else if (nearEnd && el.currentTime>=1.99 && el.currentTime<2.75) {
+          el.turns++;
+          nearEnd=false;
+        }
+      });
+    });
+    const handle=await audio.elementHandle();
+    await page.waitForFunction(el=>el.turns>=3 && !el.paused,handle,{timeout:21000});
+    assert.equal(await audio.evaluate(el=>el.playbackRate),reference ? .5 : 1);
+    await loop.click();
+    await page.waitForFunction(el=>el.ended,handle);
+    await rate.selectOption('1');
+    await handle.dispose();
+  }
+  await repeatThree(page.locator('audio'),false);
   await toggle.click();
   await button('重解析并另存').click();
   await page.getByRole('heading', {name:'mixed · 弱声增强', exact:true}).waitFor();
@@ -204,6 +234,8 @@ async function check(page) {
   await button('试听参考').click();
   await page.waitForFunction(()=>document.querySelector('audio[aria-label="参考原声"]').ended);
   played.add(refUrl);
+  await repeatThree(refAudio,true);
+  console.log('PASS: three loops per track, End, seek, shifted reference at 0.5x, disable and end');
   await button('移除参考').click();
   assert.equal(await guide(),null);
   assert.equal(await page.locator('audio').count(),1);
