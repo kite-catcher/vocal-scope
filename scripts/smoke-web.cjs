@@ -134,12 +134,47 @@ async function smoke(context) {
     assert.ok(await button('开始检测').evaluate(el=>el===document.activeElement));
   }
   await layout('monitor-PC');
+  const guarded = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload',{cancelable:true})));
+  // 占住真实写锁，控制首次提交或重试，不依赖机器时序。
+  const holdWriter = () => page.evaluate(() => new Promise(ready => {
+    window.writer = navigator.locks.request('vocalscope-recording-writer', () => new Promise(release => {
+      window.releaseWriter = release;
+      ready();
+    }));
+  }));
+  const waitForWrite = async () => {
+    await page.waitForFunction(async () => (await navigator.locks.query()).pending.some(l=>l.name==='vocalscope-recording-writer'));
+    assert.equal(await guarded(),true,'原声写入期间应保护');
+    await page.evaluate(() => { window.releaseWriter(); return window.writer; });
+  };
+  assert.equal(await guarded(),false);
   await button('录制当前练唱').click();
   await button('停止并保存录音').getByText('00:01').waitFor();
+  assert.equal(await guarded(),true,'录制时应保护');
+  const leaving = page.waitForEvent('dialog');
+  await page.close({runBeforeUnload:true});
+  const dialog = await leaving;
+  assert.equal(dialog.type(),'beforeunload');
+  await dialog.dismiss();
+  await button('停止并保存录音').getByText('00:02').waitFor();
+  await holdWriter();
+  await page.evaluate(() => {
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (...args) {
+      if (args[0].type!=='analyze_offline') return send.apply(this,args);
+      Worker.prototype.postMessage = send;
+      window.resumeAnalysis = () => send.apply(this,args);
+    };
+  });
   await button('清空音高曲线').click();
   await button('重置音域').click();
   await button('停止并保存录音').click();
+  await waitForWrite();
+  await page.waitForFunction(()=>!!window.resumeAnalysis);
+  assert.equal(await guarded(),false,'原声提交后不再阻止离开');
+  await page.evaluate(()=>window.resumeAnalysis());
   await page.getByText(/已保存：练唱录音/).waitFor();
+  assert.equal(await guarded(),false);
   await button('停止检测').click();
   await button('存档与复盘').click();
   await button('逐帧复盘').click();
@@ -273,7 +308,9 @@ async function smoke(context) {
   assert.equal(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', {cancelable:true}))), false);
   const rescued = await download('导出 WAV', '.wav');
   assert.equal(rescued.readUInt32LE(40), rescued.length - 44);
+  await holdWriter();
   await button('重新保存').click();
+  await waitForWrite();
   await page.getByText(/已保存：练唱录音/).waitFor();
   await button('停止检测').click();
   await button('存档与复盘').click();

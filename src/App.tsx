@@ -106,12 +106,14 @@ export const App: React.FC = () => {
   };
   const exportTake = (rec: RecordingMeta | PracticeRecording, format: 'csv' | 'wav') =>
     runFileTask('正在导出文件', () => format === 'csv' ? exportRecordingCsv(rec) : exportRecordingWav(rec));
+  // 录制到首份 WAV 提交期间共用监听器，提交后的离线分析可以安全中断。
+  const needsGuard = isRecording || !!unsaved || (saving && saveProgress === null);
   useEffect(() => {
-    if (!unsaved) return;
+    if (!needsGuard) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [unsaved]);
+  }, [needsGuard]);
   const [starting, setStarting] = useState(false);
   const micPending = useRef(false);
   const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([]);
@@ -364,6 +366,7 @@ export const App: React.FC = () => {
   };
 
   const finishRecording = async () => {
+    if (!capture.current) return;
     setIsRecording(false);
     const wav = vocalAudioEngine.stopRecording();
     const analysis = capture.current;
