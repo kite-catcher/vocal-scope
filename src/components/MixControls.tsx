@@ -6,12 +6,13 @@ interface Props {
   id:string;
   session:BackingSession;
   take:RefObject<HTMLAudioElement | null>;
+  blocked:boolean;
   mixed:boolean;
   onMix:(enabled:boolean)=>void;
   onError:(message:string)=>void;
 }
 
-export function MixControls({id,session,take,mixed,onMix,onError}:Props) {
+export function MixControls({id,session,take,blocked,mixed,onMix,onError}:Props) {
   const {confirmed}=useSyncExternalStore(session.subscribe,session.view);
   const {name}=useSyncExternalStore(session.player.subscribe,session.player.view);
   const anchor=session.anchor(id);
@@ -19,7 +20,7 @@ export function MixControls({id,session,take,mixed,onMix,onError}:Props) {
   const [voice,setVoice]=useState(90);
   const [music,setMusic]=useState(55);
   const [offset,setOffset]=useState(0);
-  const enabled=mixed && confirmed && !!audio && !!anchor;
+  const enabled=mixed && !blocked && confirmed && !!audio && !!anchor;
   useEffect(()=>{
     if (mixed && !enabled) onMix(false);
   },[mixed,enabled,onMix]);
@@ -44,9 +45,11 @@ export function MixControls({id,session,take,mixed,onMix,onError}:Props) {
   return <section className="mix-controls" aria-label="复盘试听模式">
     <div className="grid grid-cols-2 gap-2 py-2">
       <button type="button" aria-pressed={!enabled} onClick={()=>onMix(false)}>人声独听</button>
-      <button type="button" aria-pressed={enabled} onClick={()=>onMix(true)} disabled={!confirmed}>混合试听</button>
+      <button type="button" aria-pressed={enabled} onClick={()=>onMix(true)} disabled={blocked || !confirmed}>混合试听</button>
     </div>
-    {!confirmed && <label><input type="checkbox" checked={false} onChange={()=>session.confirm(true)}/>我已重新确认耳机连接</label>}
+    {!confirmed && <button type="button" className="mb-2 w-full" onClick={()=>session.confirm(true)}>
+      我已重新确认耳机连接
+    </button>}
     {enabled && <>
       <p className="flex gap-2"><span className="min-w-0 truncate" title={name}>{name}</span>
         <span className="shrink-0">原速试听 · 只导出人声</span></p>

@@ -24,6 +24,40 @@ it('只展示已报告的输入信息，静音可恢复，停止后旧事件不�
   expect(collect).toHaveBeenCalledTimes(5);
 });
 
+it.each(['resume','worklet','permission'])('取消跟唱准备及时释放 %s 阶段的新输入',async stage=>{
+  const engine=new VocalAudioEngine();
+  const stop=vi.fn(), close=vi.fn(async()=>{});
+  const cancel=new AbortController();
+  const stream={getTracks:()=>[{stop}]};
+  let entered!:()=>void;
+  const waiting=new Promise<void>(resolve=>{entered=resolve;});
+  const stall=()=>{entered(); return new Promise<void>(()=>{});};
+  let permission!:(s:typeof stream)=>void;
+  class Context {
+    state=stage==='resume'?'suspended':'running';
+    sampleRate=48000;
+    resume=stall;
+    audioWorklet={addModule:stall};
+    createMediaStreamSource(){return {disconnect:vi.fn()};}
+    close=close;
+  }
+  vi.stubGlobal('navigator',{mediaDevices:{getUserMedia:async()=>{
+    if (stage==='permission') return new Promise(resolve=>{entered();permission=resolve;});
+    return stream;
+  }}});
+  vi.stubGlobal('window',{AudioContext:Context,location:{href:'http://localhost/'}});
+  try {
+    const starting=engine.startMic(true,'',cancel.signal);
+    await waiting;
+    cancel.abort();
+    await expect(starting).rejects.toMatchObject({name:'AbortError'});
+    if (stage==='permission') {permission(stream);await vi.waitFor(()=>expect(stop).toHaveBeenCalledOnce());}
+    else expect(close).toHaveBeenCalledOnce();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(engine.isActive()).toBe(false);
+  } finally {vi.unstubAllGlobals();}
+},1000);
+
 const token = () => Object.assign(new EventTarget(),{released:false, release:vi.fn(async()=>{})});
 
 it('前台申请、后台释放，回到前台重新申请，系统撤销后如实提示', async()=>{

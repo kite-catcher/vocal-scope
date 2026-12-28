@@ -11,6 +11,8 @@ import { VocalDashboard } from './VocalDashboard';
 interface MonitorViewProps {
   capture?: CaptureProps;
   backing?: React.ReactNode;
+  recordingLocked?: boolean;
+  backingActive?: boolean;
   framesRef: React.MutableRefObject<PitchFrame[]>;
   latestFrame: PitchFrame | null;
   isHeldNote?: boolean;
@@ -38,6 +40,8 @@ interface MonitorViewProps {
 export const MonitorView: React.FC<MonitorViewProps> = ({
   capture,
   backing,
+  recordingLocked,
+  backingActive,
   framesRef,
   latestFrame,
   isHeldNote = false,
@@ -160,7 +164,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
                 <span>声部档案</span>
               </span>
               <select
-                aria-label="快捷切换声部档案"
+                aria-label="快捷切换声部档案" disabled={recordingLocked}
                 value={profile.id}
                 onChange={(e) => onSelectProfile(e.target.value)}
                 className="pro-select"
@@ -262,7 +266,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
               <label className="pro-split-cell">
                 <span>门限偏移</span>
                 <select
-                  aria-label="门限偏移"
+                  aria-label="门限偏移" disabled={recordingLocked}
                   className="pro-select pro-select-compact"
                   value={settings.noiseGateOffsetDb}
                   onChange={e => onUpdateSettings({ noiseGateOffsetDb: Number(e.target.value) })}
@@ -275,7 +279,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
               <label className="pro-split-cell">
                 <span>基准 A4</span>
                 <select
-                  aria-label="A4 基准频率"
+                  aria-label="A4 基准频率" disabled={recordingLocked}
                   value={settings.a4Hz}
                   onChange={(e) => onUpdateSettings({ a4Hz: Number(e.target.value) })}
                   className="pro-select pro-select-compact"
@@ -323,6 +327,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
           <PitchRollCanvas
             framesRef={framesRef}
             isLive={isListening}
+            keysDisabled={backingActive}
             profile={profile}
             keyRoot={settings.keyRoot}
             useSolfege={settings.useSolfedge}

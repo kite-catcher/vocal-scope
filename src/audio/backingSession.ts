@@ -4,7 +4,7 @@ import type { PitchFrame } from './types';
 
 export type BackingMode = 'preview' | 'detect' | 'check' | 'record';
 export interface BackingInput {
-  open: () => Promise<boolean>;
+  open: (signal:AbortSignal) => Promise<boolean>;
   close: () => void;
   clock: () => number;
   start: () => void;
@@ -53,7 +53,7 @@ export class BackingSession {
     this.listeners.forEach(notify=>notify());
   }
   confirm(confirmed:boolean) {
-    if (!this.current) this.update({confirmed,message:''});
+    if (!this.current) this.update({confirmed,message:confirmed ? '' : this.state.message});
   }
   link(id:string,anchor:PlaybackAnchor) {this.links.set(id,anchor);}
   anchor(id:string) {return this.links.get(id);}
@@ -102,7 +102,7 @@ export class BackingSession {
     },{signal});
     try {
       if (mode!=='preview') {
-        const ok=await input.open();
+        const ok=await input.open(signal);
         run.opened=ok;
         if (signal.aborted) {
           if (ok && !this.current) input.close();

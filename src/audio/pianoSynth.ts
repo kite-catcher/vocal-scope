@@ -7,6 +7,7 @@ import { midiToHz } from './musicTheory';
 class PianoSynth {
   private ctx: AudioContext | null = null;
   private guideGain: GainNode | null = null;
+  private keysGain: GainNode | null = null;
   private masterGain: GainNode | null = null;
 
   private ensureContext(): AudioContext {
@@ -14,6 +15,7 @@ class PianoSynth {
       const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new Ctor();
       this.guideGain = null;
+      this.keysGain = null;
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 0.32;
       this.masterGain.connect(this.ctx.destination);
@@ -42,9 +44,18 @@ class PianoSynth {
     this.soundNote(ctx, this.guideGain, midi, durationSec, volume, a4Hz, at);
   }
 
+  public stopKeys(): void {
+    this.keysGain?.disconnect();
+    this.keysGain = null;
+  }
+
   public playNote(midi: number, durationSec = 0.65, volume = 0.7, a4Hz = 440): void {
     const ctx = this.ensureContext();
-    this.soundNote(ctx, this.masterGain!, midi, durationSec, volume, a4Hz);
+    if (!this.keysGain) {
+      this.keysGain = ctx.createGain();
+      this.keysGain.connect(this.masterGain!);
+    }
+    this.soundNote(ctx, this.keysGain, midi, durationSec, volume, a4Hz);
   }
 
   private soundNote(ctx: AudioContext, out: GainNode, midi: number, durationSec: number,

@@ -49,6 +49,7 @@ export const App: React.FC = () => {
   const [tab, setTab] = useState<AppTab>('monitor');
   const [backing] = useState(() => new BackingSession(new BackingPlayer()));
   const transport = useSyncExternalStore(backing.subscribe,backing.view);
+  const stopReview = useRef<(() => void) | null>(null);
   const [practice, setPractice] = useState<PracticeSnapshot>();
   const [profiles, setProfiles] = useState<CalibrationProfile[]>(() => loadProfiles());
   const [settings, setSettings] = useState<UserSettings>(() => loadSettings());
@@ -290,6 +291,7 @@ export const App: React.FC = () => {
     });
     const interrupt = () => {
       const active = backing.view().mode || (player.audio && !player.audio.paused);
+      stopReview.current?.();
       backing.stop();
       player.pause();
       backing.confirm(false);
@@ -332,7 +334,7 @@ export const App: React.FC = () => {
       setErrorBanner('伴奏已暂停，请确认耳机连接后重新选择输入设备。');
       return;
     }
-    if (micPending.current || (isRecording && (patch.activeProfileId !== undefined ||
+    if (micPending.current || ((isRecording || backing.view().mode === 'record') && (patch.activeProfileId !== undefined ||
         patch.a4Hz !== undefined || patch.noiseGateOffsetDb !== undefined || patch.confidenceThreshold !== undefined))) {
       setErrorBanner('请等麦克风连接完成，录音期间请保持分析参数不变。');
       return;
@@ -379,19 +381,20 @@ export const App: React.FC = () => {
     setIsHeldNote(false);
   }, [handleClearCanvas, resetStats]);
 
-  const startInput = useCallback(async (config: UserSettings) => {
+  const startInput = useCallback(async (config: UserSettings, signal?:AbortSignal) => {
     if (micPending.current) return false;
     micPending.current = true;
     setStarting(true);
     try {
       setErrorBanner(null);
-      await vocalAudioEngine.startMic(config.rawMicMode, config.micDeviceId);
+      await vocalAudioEngine.startMic(config.rawMicMode, config.micDeviceId, signal);
       resetMonitor();
       setInputLost(false);
       setIsListening(true);
       void refreshMicDevices();
       return true;
     } catch (err) {
+      if (signal?.aborted) return false;
       vocalAudioEngine.stopMic(!!capture.current);
       setErrorBanner(err instanceof Error ? err.message : String(err));
       return false;
@@ -521,7 +524,7 @@ export const App: React.FC = () => {
     if (backing.view().mode === 'preview') backing.stop();
     const alreadyListening = vocalAudioEngine.isActive();
     void backing.run(mode, {
-      open: ensureMicStarted,
+      open: async signal => alreadyListening || startInput(settings,signal),
       close: () => {
         if (!alreadyListening && vocalAudioEngine.isActive() && !capture.current) {
           vocalAudioEngine.stopMic();
@@ -548,6 +551,7 @@ export const App: React.FC = () => {
       startBacking('record');
       return;
     }
+    stopReview.current?.();
     if (await ensureMicStarted()) beginRecording();
   };
 
@@ -758,6 +762,8 @@ export const App: React.FC = () => {
 
         {tab === 'monitor' && (
           <MonitorView
+            backingActive={!!transport.mode}
+            recordingLocked={transport.mode === 'record' || isRecording}
             backing={<BackingPanel session={backing} onStart={startBacking}
               blocked={saving || !!unsaved || exporting || (isRecording && !transport.mode) || (starting && !transport.mode)} />}
             capture={{input:inputStatus, awake, screen, onToggle:() => setAwake(v=>!v)}}
@@ -801,6 +807,8 @@ export const App: React.FC = () => {
         {tab === 'archive' && (
           <ArchiveView
             backing={backing}
+            stopReview={stopReview}
+            inputBusy={starting || isRecording}
             recordings={recordings}
             storage={storage}
             onBackup={backup}

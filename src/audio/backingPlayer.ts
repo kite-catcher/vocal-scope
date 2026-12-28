@@ -64,6 +64,7 @@ export class BackingPlayer {
       if (request !== this.request) return;
       if (!loaded) throw new Error('无法读取伴奏');
       if (this.track) release(this.track);
+      audio.volume = this.level;
       this.track = next;
       next = undefined;
       this.update({name:file.name,duration:audio.duration,error:'',loading:false});

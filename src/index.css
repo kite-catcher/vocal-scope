@@ -167,7 +167,7 @@ button.text-slate-950.rounded-full { border-radius:99px }
 }
 
 .monitor-title,.chart-heading { justify-content:space-between }
-.monitor-title { margin:0 0 18px; flex-wrap:wrap; gap:12px }
+.monitor-title { margin:0 0 18px; flex-wrap:wrap; gap:12px; min-width:0 }
 .monitor-title .monitor-tools { margin-left:auto }
 .monitor-title .backing { flex:0 1 340px; margin:0 }
 .monitor-title .backing:has(.backing-body,.backing-alert) { flex-basis:100% }

@@ -117,4 +117,7 @@ it('取消示范音只断开引导通道，保留钢琴试听和节拍器', () =
   expect(gains[0].disconnect).not.toHaveBeenCalled();
   expect(gains[1].disconnect).toHaveBeenCalledOnce();
   expect(gains.slice(2).every(g => !g.disconnect.mock.calls.length)).toBe(true);
+  pianoSynth.stopKeys();
+  expect(gains.slice(2).filter(g=>g.disconnect.mock.calls.length)).toHaveLength(1);
+  expect(gains[0].disconnect).not.toHaveBeenCalled();
 });

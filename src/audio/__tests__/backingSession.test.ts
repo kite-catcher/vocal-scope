@@ -100,6 +100,16 @@ describe('backing transport',()=>{
     expect(inputs.finish).toHaveBeenCalledOnce();
     expect(session.view().message).toMatch(/播放中断/);
   });
+  it('does not clear interruption details when requiring confirmation again',async()=>{
+    const {session,inputs}=setup();
+    void session.run('record',inputs);
+    await vi.advanceTimersByTimeAsync(3300);
+    session.stop('麦克风已中断');
+    session.confirm(false);
+    expect(session.view().message).toBe('麦克风已中断');
+    session.confirm(true);
+    expect(session.view().message).toBe('');
+  });
   it('warns only on sustained voiced input in the dedicated check',async()=>{
     const {session,inputs}=setup();
     void session.run('check',inputs);

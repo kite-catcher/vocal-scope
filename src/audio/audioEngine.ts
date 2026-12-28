@@ -5,6 +5,25 @@ import { fileGate } from './session';
 import { watchCapture, type CaptureStatus } from './captureStatus';
 import { encodeWavMono16 } from './wavEncoder';
 
+// Browser permission and decoder promises cannot themselves be cancelled.
+// Release a late stream even if the user has already started another session.
+function duringStart<T>(task:Promise<T>,signal?:AbortSignal,late?:(value:T)=>void):Promise<T> {
+  if (!signal) return task;
+  return new Promise<T>((resolve,reject)=>{
+    const cancel=()=>reject(signal.reason);
+    signal.addEventListener('abort',cancel,{once:true});
+    if (signal.aborted) cancel();
+    task.then(value=>{
+      signal.removeEventListener('abort',cancel);
+      if (signal.aborted) late?.(value);
+      else resolve(value);
+    },error=>{
+      signal.removeEventListener('abort',cancel);
+      reject(error);
+    });
+  });
+}
+
 export interface AudioEngineCallbacks {
   onCapture?: (status: CaptureStatus | null) => void;
   onReady?: (engine: PitchEngineName, warning?: string) => void;
@@ -162,8 +181,19 @@ export class VocalAudioEngine {
     this.worker?.postMessage({ type: 'reset' } satisfies WorkerRequest);
   }
 
-  public async startMic(rawMicMode = true, deviceId = ''): Promise<void> {
+  public async startMic(rawMicMode = true, deviceId = '', signal?:AbortSignal): Promise<void> {
     if (this.isListening) return;
+    signal?.throwIfAborted();
+    try {
+      await this.connectMic(rawMicMode,deviceId,signal);
+      signal?.throwIfAborted();
+    } catch (error) {
+      if (signal?.aborted) this.stopMic(this.isRecording);
+      throw error;
+    }
+  }
+
+  private async connectMic(rawMicMode:boolean,deviceId:string,signal?:AbortSignal) {
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       throw new Error(
@@ -189,15 +219,19 @@ export class VocalAudioEngine {
       ? { ...baseConstraints, deviceId: { exact: deviceId } }
       : baseConstraints;
 
+    const open=(audio:MediaTrackConstraints)=>duringStart(navigator.mediaDevices.getUserMedia({audio}),
+      signal,late=>late.getTracks().forEach(track=>track.stop()));
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+      stream = await open(audioConstraints);
     } catch (err) {
+      signal?.throwIfAborted();
       // 指定设备不可用时自动回落系统默认麦克风
       if (deviceId) {
         try {
-          stream = await navigator.mediaDevices.getUserMedia({ audio: baseConstraints });
+          stream = await open(baseConstraints);
         } catch (fallbackErr) {
+          signal?.throwIfAborted();
           const domErr = fallbackErr as DOMException;
           throw new Error(`无法启动麦克风：${domErr?.message || String(fallbackErr)}`);
         }
@@ -215,10 +249,12 @@ export class VocalAudioEngine {
 
     const AudioCtxCtor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     this.micStream = stream;
+    signal?.throwIfAborted();
     const ctx = new AudioCtxCtor({ latencyHint: 'interactive' });
     this.audioCtx = ctx;
     if (ctx.state === 'suspended') {
-      await ctx.resume();
+      await duringStart(ctx.resume(),signal);
+      signal?.throwIfAborted();
     }
 
     this.currentSampleRate = ctx.sampleRate;
@@ -257,7 +293,8 @@ export class VocalAudioEngine {
 
     try {
       const workletUrl = new URL('./worklets/vocal-processor.js', window.location.href).href;
-      await ctx.audioWorklet.addModule(workletUrl);
+      await duringStart(ctx.audioWorklet.addModule(workletUrl),signal);
+      signal?.throwIfAborted();
       const node = new AudioWorkletNode(ctx, 'vocal-capture-processor');
       node.port.onmessage = (ev: MessageEvent<Float32Array>) => {
         handleChunk(ev.data);
@@ -266,6 +303,7 @@ export class VocalAudioEngine {
       src.connect(node);
       this.workletNode = node;
     } catch {
+      signal?.throwIfAborted();
       // 兼容不支持 AudioWorklet 的旧环境
       const scriptNode = ctx.createScriptProcessor(1024, 1, 1);
       scriptNode.onaudioprocess = (ev) => {

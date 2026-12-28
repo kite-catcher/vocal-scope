@@ -148,6 +148,15 @@ function tone(sec,hz) {
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(()=>window.opens),0);
     await btn('继续').click();
+    await page.waitForFunction(()=>!window.backing.paused);
+    const oscillators=await page.evaluate(()=>{
+      window.notes=0;
+      const create=AudioContext.prototype.createOscillator;
+      AudioContext.prototype.createOscillator=function(){++window.notes;return create.call(this);};
+      return window.notes;
+    });
+    await page.locator('.roll-stage canvas').first().click({position:{x:15,y:60}});
+    assert.equal(await page.evaluate(()=>window.notes),oscillators,'no piano over backing playback');
     await btn('开声练习').click();
     assert.ok(await page.evaluate(()=>window.backing.paused && window.files.size===1));
     await btn('实时检测').click();
@@ -157,8 +166,14 @@ function tone(sec,hz) {
     await page.getByText(/麦克风权限被拒绝/).waitFor();
     assert.ok(await page.evaluate(()=>window.backing.paused));
     await page.evaluate(()=>{window.signal='silence';});
+    await btn('专业模式').click();
     await btn('跟唱并录制').click();
+    await btn('取消倒数').waitFor();
+    for(const label of ['门限偏移','A4 基准频率','快捷切换声部档案']) {
+      assert.ok(await page.getByLabel(label,{exact:true}).isDisabled(),'countdown must freeze '+label);
+    }
     await btn('取消倒数').click();
+    await btn('返回简洁模式').click();
     assert.equal(await store('meta'),0);
     await btn('跟着检测').click();
     await page.waitForFunction(()=>!window.backing.paused);
@@ -239,6 +254,26 @@ function tone(sec,hz) {
     await page.getByLabel('播放进度').press('Home');
     if(await btn('播放录音').count())await btn('播放录音').click();
     await page.waitForFunction(()=>!window.backing.paused && window.backing.currentTime>.15);
+    await page.getByLabel('复盘人声音量').press('Home');
+    await page.evaluate(()=>navigator.mediaDevices.dispatchEvent(new Event('devicechange')));
+    assert.ok(await page.evaluate(()=>window.backing.paused && document.querySelector('audio').paused),
+      'route changes must pause both tracks before restoring the voice volume');
+    await btn('我已重新确认耳机连接').click();
+    assert.ok(await btn('混合试听').isEnabled());
+    await btn('混合试听').click();
+    await page.getByLabel('播放进度').press('Home');
+    await btn('播放录音').click();
+    await page.waitForFunction(()=>!window.backing.paused && window.backing.currentTime>.1);
+    await page.evaluate(()=>document.activeElement.blur());
+    await page.keyboard.press('r');
+    await btn('停止并保存录音').waitFor();
+    assert.ok(await page.evaluate(()=>window.backing.paused && document.querySelector('audio').paused),
+      'both review tracks must stop before recording');
+    assert.ok(await btn('播放录音').isDisabled() && await btn('混合试听').isDisabled());
+    await btn('停止并保存录音').getByText('00:01').waitFor();
+    await btn('停止并保存录音').click();
+    await btn('录制当前练唱').waitFor();
+    assert.equal(await store('meta'),3);
     await btn('实时检测').click();
     assert.ok(await page.evaluate(()=>window.backing.paused));
     await btn('伴奏跟唱').click();
@@ -252,7 +287,7 @@ function tone(sec,hz) {
       navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
     });
     await btn('立即复盘').waitFor();
-    assert.equal(await store('meta'),3);
+    assert.equal(await store('meta'),4);
     assert.ok(await page.evaluate(()=>window.backing.paused));
     assert.ok(!await page.getByLabel('我已佩戴耳机').isChecked());
     await page.getByLabel('我已佩戴耳机').check();
@@ -264,7 +299,7 @@ function tone(sec,hz) {
       window.track.dispatchEvent(new Event('ended'));
     });
     await btn('立即复盘').waitFor();
-    assert.equal(await store('meta'),4);
+    assert.equal(await store('meta'),5);
     assert.ok(await page.evaluate(()=>window.backing.paused));
     await btn('移除').click();
     assert.ok(await page.evaluate(()=>window.files.size===0));
@@ -274,7 +309,7 @@ function tone(sec,hz) {
     await page.reload();
     await btn('伴奏跟唱').click();
     await btn('选择伴奏').waitFor();
-    assert.equal(await store('meta'),4);
+    assert.equal(await store('meta'),5);
     assert.equal(await page.evaluate(()=>window.files.size),0);
     console.log('PASS: mix, level headroom, seek, background rescue, route change, input loss, URL release, offline reload');
     assert.deepEqual(problems,[]);

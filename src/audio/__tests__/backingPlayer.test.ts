@@ -56,6 +56,14 @@ describe('session-only streaming audio',()=>{
     expect(player.view().name).toBe('');
     expect(released.mock.calls.flat().sort()).toEqual(['blob:A.wav','blob:B.wav','blob:C.mp3','blob:D.mp3']);
   });
+  it('applies the latest volume even while a replacement loads',async()=>{
+    await choose('old.wav');
+    const next=player.select(file('new.mp3'));
+    player.volume(0);
+    emit('loadedmetadata');
+    await next;
+    expect(player.audio?.volume).toBe(0);
+  });
   it('starts, seeks, pauses and restarts at the beginning after natural end',async()=>{
     await choose('sound.wav');
     player.seek(25);

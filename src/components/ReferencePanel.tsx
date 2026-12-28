@@ -18,6 +18,7 @@ interface Props {
   threshold: number;
   reference: ReferenceMelody | null;
   onChange: (value: ReferenceMelody | null) => void;
+  playbackBlocked: boolean;
   playing: boolean;
   onPlay: () => void;
 }
@@ -33,7 +34,7 @@ function describeShift(n:number) {
 }
 
 export function ReferencePanel({
-  takeId, takeAudioId, takeFrames, duration, recordings, profile, tuning, threshold, reference, onChange, playing, onPlay,
+  takeId, takeAudioId, takeFrames, duration, recordings, profile, tuning, threshold, reference, onChange, playbackBlocked, playing, onPlay,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
@@ -150,7 +151,7 @@ export function ReferencePanel({
           <span className="truncate font-normal text-muted">{busy ? progress<0 ? '自动对齐中…' : `读取中 ${Math.round(progress*100)}%` : summary || '导入清唱或选择存档'}</span>
         </button>
         {reference && <>
-          {reference.audio && <button type="button" className={control+' bg-[#e7f1ff]'} onClick={onPlay}
+          {reference.audio && <button type="button" className={control+' bg-[#e7f1ff]'} disabled={playbackBlocked} onClick={onPlay}
             aria-label={playing ? '暂停参考' : '试听参考'}>
             {playing ? <Pause size={14}/> : <Play size={14}/>}<span>{playing ? '暂停' : '试听'}<span className="hidden sm:inline">参考</span></span>
           </button>}

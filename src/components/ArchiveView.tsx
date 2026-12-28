@@ -47,6 +47,8 @@ import type { BackingSession } from '../audio/backingSession';
 
 interface ArchiveViewProps extends StoragePanelProps {
   backing: BackingSession;
+  stopReview: React.RefObject<(() => void) | null>;
+  inputBusy: boolean;
   recordings: RecordingMeta[];
   exporting: boolean;
   onExport: (rec: PracticeRecording | RecordingMeta, format: 'csv' | 'wav') => Promise<void>;
@@ -63,7 +65,7 @@ interface ArchiveViewProps extends StoragePanelProps {
 const REG_ORDER: VocalRegister[] = ['chest', 'strong_mix', 'light_mix', 'falsetto', 'breathy'];
 
 export const ArchiveView: React.FC<ArchiveViewProps> = ({
-  backing, recordings, storage, backupBlocked, fileResult, onBackup, onRestore,
+  backing, stopReview, inputBusy, recordings, storage, backupBlocked, fileResult, onBackup, onRestore,
   exporting,
   onExport,
   onRefresh,
@@ -440,16 +442,24 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     window.setTimeout(() => setSavedNotice(false), 2500);
   };
 
-  const stopPlayback = () => {
+  const stopPlayback = useCallback(() => {
     audioRef.current?.pause();
     referenceAudio.current?.pause();
     setPlaying(null);
-  };
+  }, []);
+  useEffect(() => {
+    stopReview.current = () => {
+      stopPlayback();
+      backing.player.pause();
+      setMixed(false);
+    };
+    return () => { stopReview.current = null; };
+  }, [stopReview, stopPlayback, backing]);
 
   const togglePlayback = (source: 'take' | 'reference') => {
     const isRef = source === 'reference';
     const el = isRef ? referenceAudio.current : audioRef.current;
-    if (!el || !activeRec) return;
+    if (!el || !activeRec || inputBusy) return;
     stopPlayback();
     if (isRef) setMixed(false);
     if (playing === source) return;
@@ -666,8 +676,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   setPlaying(current => current === 'reference' ? null : current);
                 }
                 setReference(next);
-              }} playing={playing === 'reference'} onPlay={() => togglePlayback('reference')} />
+              }} playbackBlocked={inputBusy} playing={playing === 'reference'} onPlay={() => togglePlayback('reference')} />
             <PitchRollCanvas
+              keysDisabled={!!playing || inputBusy}
               key={activeRec.id}
               frames={previewFrames}
               reference={guide}
@@ -726,11 +737,11 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 <audio ref={referenceAudio} preload="none" className="hidden" aria-label="参考原声"/>
               )}
               {audioUrl && <MixControls key={activeRec.id} id={activeRec.id} session={backing} take={audioRef}
-                mixed={mixed} onMix={changeMix} onError={onError}/>}
+                blocked={inputBusy} mixed={mixed} onMix={changeMix} onError={onError}/>}
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  disabled={!audioUrl}
+                  disabled={!audioUrl || inputBusy}
                   onClick={() => togglePlayback('take')}
                   className="cursor-pointer flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-white shadow-sm transition hover:bg-[#005abd] disabled:cursor-not-allowed disabled:bg-[#e5e7ee] disabled:text-muted"
                   aria-label={playing === 'take' ? '暂停播放' : '播放录音'}

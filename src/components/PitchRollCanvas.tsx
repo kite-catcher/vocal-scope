@@ -17,6 +17,7 @@ interface PitchRollCanvasProps {
   takeDuration?: number;
   /** 仅用于触发轻量重绘或指示录制中 */
   isLive?: boolean;
+  keysDisabled?: boolean;
   profile: CalibrationProfile;
   keyRoot: number;
   useSolfege: boolean;
@@ -46,6 +47,7 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
   reference = null,
   takeDuration = Infinity,
   isLive = false,
+  keysDisabled = false,
   profile,
   keyRoot,
   useSolfege,
@@ -663,7 +665,13 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
     };
   }, [framesRef, isLive]);
 
+  useEffect(() => {
+    if (keysDisabled) pianoSynth.stopKeys();
+    return () => pianoSynth.stopKeys();
+  }, [keysDisabled]);
+
   const pickPianoNote = (localX: number, localY: number, height: number) => {
+    if (keysDisabled) return;
     const v = viewRef.current;
     const rowHeight = Math.max(1, height) / (v.midiMax - v.midiMin);
     const midi = keyAtPosition(localX, v.midiMax - localY / rowHeight, rowHeight);
@@ -882,7 +890,8 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
       <div ref={containerRef} className={`roll-stage relative w-full ${heightClass} select-none touch-none`}>
         <canvas
           ref={canvasRef}
-          aria-label="音高曲线，点左侧黑白键试听，拖拽查看音高或点击曲线查看帧详情"
+          aria-label={keysDisabled ? '音高曲线，当前暂停琴键试听，拖拽查看或点击曲线查看帧详情'
+            : '音高曲线，点左侧黑白键试听，拖拽查看音高或点击曲线查看帧详情'}
           className="block h-full w-full cursor-crosshair"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
