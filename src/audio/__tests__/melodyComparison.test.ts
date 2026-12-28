@@ -32,6 +32,29 @@ function match(take:MelodyPoint[], reference=ref) {
 }
 
 describe('参考旋律对齐', () => {
+  it.each([2,12,-2,-12])('连续有声、每音半段偏离 %i 半音，不能规整成整段移调', delta => {
+    // 变换时值及偏离位置。start 同时涵盖音高大跳，不能把它等同于换气。
+    for (const [length,offset] of [[48,24],[36,0],[56,14]]) {
+      const reference = Array.from({length:levels.length*length},(_,i)=>({
+        midi:levels[Math.floor(i/length)], timeSec:i*.016, confidence:.98, start:i%length===0,
+      }));
+      const take = reference.map((p,i)=>({...p,
+        start:p.start || (Math.abs(delta)>=7 && i%length===offset),
+        midi:p.midi+(i%length>=offset && i%length<offset+length/2 ? delta : 0),
+      }));
+      expect(evaluatePitch(take,reference,{offsetSec:0,semitones:0})?.original).toBeCloseTo(.5,5);
+      const m=compareMelodies(take,reference);
+      if (!m.ok) {
+        expect(m.reason).toBeTruthy();
+        continue;
+      }
+      expect(m.semitones).toBe(0);
+      const result=evaluatePitch(take,reference,m);
+      expect(result?.adjusted).toBeGreaterThanOrEqual(.45);
+      expect(result?.adjusted).toBeLessThanOrEqual(.55);
+    }
+  });
+
   it.each([-12,-4,0,5,12])('起唱慢 0.8 秒，调差 %i，保留绝对八度', shift => {
     const {m,score} = match(series(shift,.8));
     expect(m.semitones).toBe(shift);

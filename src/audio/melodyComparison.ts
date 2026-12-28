@@ -98,26 +98,31 @@ function timePath(take:Track, ref:Track, fit:ReturnType<typeof coarse>) {
   const directions=new Uint8Array((steps+1)*width);
   const rows=Array.from({length:3},()=>new Float64Array(width).fill(Infinity));
   const target=Array.from({length:steps+width},(_,i)=>nearest(take,fit.origin+(i-radius)*step*fit.scale));
+  const mismatch=(pitch:number|null, actual:number|null)=>pitch===null || actual===null
+    ? (actual===pitch ? 0 : .85) : Math.min(1.5,Math.abs(actual-pitch-fit.shift));
+  let previous:number|null=null;
   for (let i=0;i<=steps;i++) {
     const pitch=nearest(ref,first+i*step);
     const row=rows[i%3], prev=rows[(i+2)%3], prev2=rows[(i+1)%3];
     for (let k=0;k<width;k++) {
       const actual=target[i+k];
-      const diff=pitch===null || actual===null ? (actual===pitch ? 0 : .85)
-        : Math.min(1.5,Math.abs(actual-pitch-fit.shift));
+      const diff=mismatch(pitch,actual);
       let cost=i ? prev[k] : .35*Math.abs(k-radius);
       let dir=1;
-      if (i && k && prev[k-1]+.48 < cost) {
-        cost=prev[k-1]+.48;
-        dir=2;
+      // 禁止连续伸缩。跨过的有声点同样参与代价，不能直接跳过跑偏帧。
+      if (i && k && directions[(i-1)*width+k-1]===1) {
+        const skipped=target[i+k-1];
+        const stretch=prev[k-1]+.48+Math.min(mismatch(previous,skipped),mismatch(pitch,skipped));
+        if (stretch<cost) { cost=stretch; dir=2; }
       }
-      if (i>=2 && k+1<width && prev2[k+1]+.48 < cost) {
-        cost=prev2[k+1]+.48;
-        dir=3;
+      if (i>=2 && k+1<width && directions[(i-2)*width+k+1]===1) {
+        const compress=prev2[k+1]+.48+Math.min(mismatch(previous,target[i+k-1]),mismatch(previous,actual));
+        if (compress<cost) { cost=compress; dir=3; }
       }
       row[k]=cost+diff+.045*Math.abs(k-radius);
       directions[i*width+k]=dir;
     }
+    previous=pitch;
   }
   const final=rows[steps%3];
   let k=radius;
@@ -151,13 +156,65 @@ function differences(take:Track, ref:Track, timing:Pick<Alignment,'offsetSec'|'w
   return {values,total,pitches};
 }
 
+function linearTime(points:Track, origin:number, scale:number) {
+  const first=points[0].timeSec, last=points[points.length-1].timeSec;
+  return {offsetSec:origin-first, warp:[
+    {source:first, aligned:first}, {source:last, aligned:first+(last-first)*scale},
+  ]};
+}
+
+// 只看原轨的时间缺口。稳定帧筛选、大跳或八度错误都会制造假的音符边界。
+function onsets(track:Track) {
+  return track.filter((p,i)=>i>0 && p.timeSec-track[i-1].timeSec>=hop*3 && usable(p));
+}
+
+function onsetError(take:Track, ref:Track, timing:Pick<Alignment,'warp'|'offsetSec'>) {
+  let error=0, j=0;
+  for (const p of ref) {
+    const t=mapTime(p.timeSec,timing.warp)+timing.offsetSec;
+    while (j<take.length && take[j].timeSec<t-.35) j++;
+    const gap=j<take.length ? Math.abs(take[j].timeSec-t) : Infinity;
+    error+=Math.min(.35,gap);
+    if (gap<.35) j++;
+  }
+  return error;
+}
+
+// 两组相隔至少一个全音的调差都占很大比例时，单纯移动时间不应消除其中一组。
+function competingShifts(values:number[]) {
+  const counts=new Map<number,number>();
+  for (const d of values) {
+    const shift=Math.round(d);
+    counts.set(shift,(counts.get(shift) ?? 0)+1);
+  }
+  const [first, second]=[...counts].sort((a,b)=>b[1]-a[1]);
+  return !!second && Math.abs(first[0]-second[0])>=2 &&
+    second[1]>=values.length*.30 && second[1]>=first[1]*.72;
+}
+
 export function compareMelodies(take:Track, reference:Track): Match {
   const a=stable(take), b=stable(reference);
   if (Math.min(a.length,b.length)<minPoints) return {ok:false, reason:'有效演唱太短，请选择有连续音高的同一句清唱。'};
   if (!varied(a.map(p=>p.midi)) || !varied(b.map(p=>p.midi))) return {ok:false, reason:'音高变化太少，无法可靠对齐。请选有多个不同音的乐句。'};
   const fit=coarse(a,b);
-  const timing=timePath(a,b,fit);
-  const {values,total,pitches}=differences(a,b,timing);
+  const linear=linearTime(b,fit.origin,fit.scale);
+  const base=differences(take,reference,linear);
+  const local=timePath(a,b,fit);
+  const warped=differences(take,reference,local);
+  const starts=onsets(take), targets=onsets(reference);
+  const supported=starts.length>0 && targets.length>0 &&
+    onsetError(starts,targets,local)+hop < onsetError(starts,targets,linear);
+  if (!supported) {
+    // 入口、出口独立于音高投票。避免粗匹配直接从每个音的后半段开始。
+    const ratio=(a[a.length-1].timeSec-a[0].timeSec)/(b[b.length-1].timeSec-b[0].timeSec);
+    const edges=linearTime(b,a[0].timeSec,ratio);
+    if (competingShifts(base.values) || (ratio>=.8 && ratio<=1.25 &&
+        competingShifts(differences(take,reference,edges).values))) {
+      return {ok:false, reason:'存在多个相近的调差候选，请手动核对旋律。'};
+    }
+  }
+  const timing=supported ? local : linear;
+  const {values,total,pitches}=supported ? warped : base;
   if (values.length<minPoints || values.length<total*.45) return {ok:false, reason:'有效重叠不足，请检查是否为同一乐句。'};
   const semitones=Math.round(median(values.slice())) || 0;
   // 只有一个长音碰巧对上，不能证明两段是同一旋律。
