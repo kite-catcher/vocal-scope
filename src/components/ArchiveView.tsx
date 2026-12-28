@@ -42,7 +42,11 @@ import { initialLoop, loopPosition, playableRange } from '../audio/loopRange';
 
 import { StoragePanel, type StoragePanelProps } from './StoragePanel';
 
+import { MixControls } from './MixControls';
+import type { BackingSession } from '../audio/backingSession';
+
 interface ArchiveViewProps extends StoragePanelProps {
+  backing: BackingSession;
   recordings: RecordingMeta[];
   exporting: boolean;
   onExport: (rec: PracticeRecording | RecordingMeta, format: 'csv' | 'wav') => Promise<void>;
@@ -59,7 +63,7 @@ interface ArchiveViewProps extends StoragePanelProps {
 const REG_ORDER: VocalRegister[] = ['chest', 'strong_mix', 'light_mix', 'falsetto', 'breathy'];
 
 export const ArchiveView: React.FC<ArchiveViewProps> = ({
-  recordings, storage, backupBlocked, fileResult, onBackup, onRestore,
+  backing, recordings, storage, backupBlocked, fileResult, onBackup, onRestore,
   exporting,
   onExport,
   onRefresh,
@@ -101,6 +105,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     [reference, guidePoints]);
   const referenceAudio = useRef<HTMLAudioElement>(null);
   const [playheadSec, setPlayheadSec] = useState(0);
+  const [mixed,setMixed] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [loopRange, setLoopRange] = useState<[number, number] | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
@@ -137,6 +142,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
   // 切换打开录音时重置微调预览与音频 URL，并自动贴合音域
   useEffect(() => {
     window.scrollTo(0, 0);
+    setMixed(false);
     setUseCurrentProfile(false);
     setEnhance(activeRec?.analysis?.enhanced ?? false);
     const savedProfile = activeRec?.analysis?.profile ?? profile;
@@ -161,6 +167,21 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRec?.id]);
+
+  useEffect(() => {
+    const voice = audioRef.current;
+    return () => { voice?.pause(); };
+  }, [audioUrl]);
+
+  const changeMix = useCallback((next:boolean) => {
+    setMixed(next);
+    if (next) {
+      referenceAudio.current?.pause();
+      setPlaying(current=>current==='reference' ? null : current);
+      setPlaybackRate(1);
+      if (audioRef.current) audioRef.current.playbackRate=1;
+    }
+  }, []);
 
   useEffect(() => {
     const el = referenceAudio.current;
@@ -430,6 +451,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     const el = isRef ? referenceAudio.current : audioRef.current;
     if (!el || !activeRec) return;
     stopPlayback();
+    if (isRef) setMixed(false);
     if (playing === source) return;
     const offset = isRef ? reference?.offsetSec ?? 0 : 0;
     const range = playableRange(activeRec.durationSec,loopRange,
@@ -667,11 +689,11 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
             {/* 全曲缩略声区导览条 */}
             <div className="rounded-xl border border-border bg-card p-2">
               <div className="mb-1 flex items-center justify-between text-[10px] text-muted">
-                <span>全曲声区导览（点击任意位置直跳，如副歌高音）</span>
+                <span>全曲声区导览 · 点击跳转</span>
                 <button
                   type="button"
                   onClick={() => setOverviewSignal((s) => s + 1)}
-                  className="cursor-pointer text-sky-300 hover:underline"
+                  className="min-h-11 shrink-0 cursor-pointer whitespace-nowrap text-sky-300 hover:underline"
                 >
                   画布一屏看全曲
                 </button>
@@ -703,6 +725,8 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
               {reference?.audio && (
                 <audio ref={referenceAudio} preload="none" className="hidden" aria-label="参考原声"/>
               )}
+              {audioUrl && <MixControls key={activeRec.id} id={activeRec.id} session={backing} take={audioRef}
+                mixed={mixed} onMix={changeMix} onError={onError}/>}
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
@@ -744,7 +768,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
 
                 <div className="flex shrink-0 items-center gap-2">
                   <select
-                    aria-label="播放倍速"
+                    disabled={mixed} aria-label="播放倍速"
                     value={playbackRate}
                     onChange={(e) => {
                       const r = Number(e.target.value);

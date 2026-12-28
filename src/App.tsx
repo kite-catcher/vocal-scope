@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   AudioLines,
   Sliders,
@@ -23,6 +23,10 @@ import type {
   VibratoMetrics,
 } from './audio/types';
 import { vocalAudioEngine } from './audio/audioEngine';
+import { BackingPlayer } from './audio/backingPlayer';
+import { BackingSession, type BackingMode } from './audio/backingSession';
+import type { PlaybackAnchor } from './audio/trackTime';
+import { BackingPanel } from './components/BackingPanel';
 import { StableRange } from './audio/dsp/stableRange';
 import { VibratoAnalyzer } from './audio/dsp/vibratoAnalyzer';
 import { loadProfiles, loadSettings, saveProfiles, saveSettings } from './storage/profileStore';
@@ -43,6 +47,8 @@ const MAX_LIVE_FRAMES = 60 * 180; // 最多保留约 3 分钟实时帧，防内�
 
 export const App: React.FC = () => {
   const [tab, setTab] = useState<AppTab>('monitor');
+  const [backing] = useState(() => new BackingSession(new BackingPlayer()));
+  const transport = useSyncExternalStore(backing.subscribe,backing.view);
   const [practice, setPractice] = useState<PracticeSnapshot>();
   const [profiles, setProfiles] = useState<CalibrationProfile[]>(() => loadProfiles());
   const [settings, setSettings] = useState<UserSettings>(() => loadSettings());
@@ -214,6 +220,7 @@ export const App: React.FC = () => {
         setEngineState(engine);
         const target = framesRef.current;
         for (const f of newFrames) {
+          backing.sample(f);
           target.push(f);
           if (f.voiced && f.midiFloat > 0) {
             lastVoicedRef.current = { frame: f, atMs: performance.now() };
@@ -272,6 +279,44 @@ export const App: React.FC = () => {
     vocalAudioEngine.updateConfig({ profile: realtimeProfile });
   }, [realtimeProfile]);
 
+  useEffect(() => {
+    const player = backing.player;
+    let previous = player.audio;
+    const unsubscribe = player.subscribe(() => {
+      if (previous !== player.audio) {
+        backing.clearLinks();
+        previous = player.audio;
+      }
+    });
+    const interrupt = () => {
+      const active = backing.view().mode || (player.audio && !player.audio.paused);
+      backing.stop();
+      player.pause();
+      backing.confirm(false);
+      if (active) setErrorBanner('音频设备或页面状态已变化，伴奏已暂停。请重新确认耳机连接。');
+    };
+    const hidden = () => { if (document.hidden) interrupt(); };
+    navigator.mediaDevices?.addEventListener('devicechange',interrupt);
+    window.addEventListener('pagehide',interrupt);
+    document.addEventListener('visibilitychange',hidden);
+    return () => {
+      unsubscribe();
+      navigator.mediaDevices?.removeEventListener('devicechange',interrupt);
+      window.removeEventListener('pagehide',interrupt);
+      document.removeEventListener('visibilitychange',hidden);
+      backing.stop();
+      player.remove();
+      backing.clearLinks();
+    };
+  }, [backing]);
+
+  const changePage = (next: AppTab) => {
+    if (next === tab) return;
+    backing.stop();
+    backing.player.pause();
+    setTab(next);
+  };
+
   const setCeiling = useCallback((practiceCeiling: number) => {
     setSettings(prev => ({ ...prev, practiceCeiling }));
   }, []);
@@ -281,6 +326,12 @@ export const App: React.FC = () => {
       (patch.rawMicMode !== undefined && patch.rawMicMode !== settings.rawMicMode) ||
       (patch.micDeviceId !== undefined && patch.micDeviceId !== settings.micDeviceId)
     );
+    if (restart && backing.view().mode) {
+      backing.stop();
+      backing.confirm(false);
+      setErrorBanner('伴奏已暂停，请确认耳机连接后重新选择输入设备。');
+      return;
+    }
     if (micPending.current || (isRecording && (patch.activeProfileId !== undefined ||
         patch.a4Hz !== undefined || patch.noiseGateOffsetDb !== undefined || patch.confidenceThreshold !== undefined))) {
       setErrorBanner('请等麦克风连接完成，录音期间请保持分析参数不变。');
@@ -354,6 +405,7 @@ export const App: React.FC = () => {
     vocalAudioEngine.isActive() || (!saving && startInput(settings)), [saving, settings, startInput]);
 
   const toggleMic = async () => {
+    if (backing.view().mode) backing.stop();
     if (isListening) {
       if (isRecording) {
         void finishRecording();
@@ -365,7 +417,7 @@ export const App: React.FC = () => {
     }
   };
 
-  const finishRecording = async () => {
+  const finishRecording = async (anchor?: PlaybackAnchor) => {
     if (!capture.current) return;
     setIsRecording(false);
     const wav = vocalAudioEngine.stopRecording();
@@ -385,6 +437,7 @@ export const App: React.FC = () => {
       analysis,
       frames: [],
     };
+    if (anchor) backing.link(rec.id,anchor);
     await persistTake(rec);
   };
 
@@ -421,13 +474,17 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
+    if (isListening && inputStatus && inputStatus.state !== 'live' && backing.view().mode) {
+      backing.stop('麦克风输入已中断，请检查耳机和麦克风。');
+      backing.confirm(false);
+    }
     if (!isListening || inputStatus?.state !== 'ended') return;
     // 丢失音轨时先取出已采集的 WAV，再释放音频上下文。
     if (capture.current) void finishRecording();
     vocalAudioEngine.stopMic();
     setIsListening(false);
     setInputLost(true);
-  }, [isListening, inputStatus]);
+  }, [isListening, inputStatus, backing]);
 
   // 常用练唱快捷键：Space 开始/停止检测、R 录制/保存、C 清空曲线
   useEffect(() => {
@@ -447,23 +504,51 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
+  const beginRecording = () => {
+    capture.current = {
+      profile: activeProfile,
+      originalGateDb: captureGate(activeProfile.noiseFloorDb, settings.noiseGateOffsetDb),
+      enhanced: false,
+      a4Hz: settings.a4Hz,
+      confidenceThreshold: settings.confidenceThreshold,
+    };
+    setIsRecording(true);
+    vocalAudioEngine.startRecording();
+  };
+
+  const startBacking = (mode: BackingMode) => {
+    if (tab !== 'monitor' || saving || unsaved || fileBusy.current || capture.current || micPending.current) return;
+    if (backing.view().mode === 'preview') backing.stop();
+    const alreadyListening = vocalAudioEngine.isActive();
+    void backing.run(mode, {
+      open: ensureMicStarted,
+      close: () => {
+        if (!alreadyListening && vocalAudioEngine.isActive() && !capture.current) {
+          vocalAudioEngine.stopMic();
+          setIsListening(false);
+        }
+      },
+      clock: () => vocalAudioEngine.captureTime(),
+      start: beginRecording,
+      time: () => vocalAudioEngine.recordingTime(),
+      finish: anchor => void finishRecording(anchor),
+    });
+  };
+
   const toggleRecord = async () => {
-    if (saving || unsaved || micPending.current || (!isRecording && fileBusy.current)) return;
-    if (!isRecording) {
-      const ok = await ensureMicStarted();
-      if (!ok) return;
-      capture.current = {
-        profile: activeProfile,
-        originalGateDb: captureGate(activeProfile.noiseFloorDb, settings.noiseGateOffsetDb),
-        enhanced: false,
-        a4Hz: settings.a4Hz,
-        confidenceThreshold: settings.confidenceThreshold,
-      };
-      setIsRecording(true);
-      vocalAudioEngine.startRecording();
-    } else {
-      await finishRecording();
+    const state = backing.view();
+    if (state.mode === 'record' || state.mode === 'check') {
+      backing.stop();
+      return;
     }
+    if (saving || unsaved || micPending.current || (!isRecording && fileBusy.current)) return;
+    if (capture.current) return finishRecording();
+    if (tab === 'monitor' && backing.player.audio && state.confirmed) {
+      if (state.mode) backing.stop();
+      startBacking('record');
+      return;
+    }
+    if (await ensureMicStarted()) beginRecording();
   };
 
   const navItems: Array<{ id: AppTab; label: string; icon: React.ReactNode }> = [
@@ -497,7 +582,7 @@ export const App: React.FC = () => {
                   key={item.id}
                   type="button"
                   aria-current={active ? 'page' : undefined}
-                  onClick={() => { setSavedToast(null); setTab(item.id); window.scrollTo(0, 0); }}
+                  onClick={() => { setSavedToast(null); changePage(item.id); window.scrollTo(0, 0); }}
                   className="app-tab"
                 >
                   {item.icon}
@@ -512,7 +597,8 @@ export const App: React.FC = () => {
             <button
               type="button"
               disabled={saving || starting || !!unsaved || (exporting && !isRecording)}
-              aria-label={saving ? '正在保存' : isRecording ? '停止并保存录音' : '录制当前练唱'}
+              aria-label={saving ? '正在保存' : isRecording ? '停止并保存录音'
+                : transport.mode === 'record' ? '取消跟唱录制' : '录制当前练唱'}
               onClick={() => void toggleRecord()}
               title={isRecording ? '停止并保存录音' : '录制当前练唱'}
               className="record-control" data-recording={isRecording}
@@ -528,7 +614,7 @@ export const App: React.FC = () => {
               ) : (
                 <>
                   <Circle className="record-dot" />
-                  <span>{saving ? '保存中' : '录制'}</span>
+                  <span>{saving ? '保存中' : transport.mode === 'record' ? '取消' : '录制'}</span>
                 </>
               )}
             </button>
@@ -644,7 +730,7 @@ export const App: React.FC = () => {
             onClick={() => {
               setOpenArchiveId(savedToast.id);
               setSavedToast(null);
-              setTab('archive');
+              changePage('archive');
               window.scrollTo(0, 0);
             }}
             className="cursor-pointer rounded-full bg-brand px-3 py-1 font-semibold text-white hover:bg-[#005abd]"
@@ -672,6 +758,8 @@ export const App: React.FC = () => {
 
         {tab === 'monitor' && (
           <MonitorView
+            backing={<BackingPanel session={backing} onStart={startBacking}
+              blocked={saving || !!unsaved || exporting || (isRecording && !transport.mode) || (starting && !transport.mode)} />}
             capture={{input:inputStatus, awake, screen, onToggle:() => setAwake(v=>!v)}}
             framesRef={framesRef}
             latestFrame={latestFrame}
@@ -682,7 +770,7 @@ export const App: React.FC = () => {
             profile={activeProfile}
             onSelectProfile={(id) => updateSettings({ activeProfileId: id })}
             onUpdateProfile={handleSaveProfile}
-            onOpenCalibration={() => setTab('calibrate')}
+            onOpenCalibration={() => changePage('calibrate')}
             micDevices={micDevices}
             settings={settings}
             onUpdateSettings={updateSettings}
@@ -712,6 +800,7 @@ export const App: React.FC = () => {
 
         {tab === 'archive' && (
           <ArchiveView
+            backing={backing}
             recordings={recordings}
             storage={storage}
             onBackup={backup}
@@ -742,7 +831,7 @@ export const App: React.FC = () => {
                 key={item.id}
                 type="button"
                 aria-current={active ? 'page' : undefined}
-                onClick={() => { setSavedToast(null); setTab(item.id); window.scrollTo(0, 0); }}
+                onClick={() => { setSavedToast(null); changePage(item.id); window.scrollTo(0, 0); }}
                 className="app-tab"
               >
                 {item.icon}

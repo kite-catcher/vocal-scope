@@ -10,6 +10,7 @@ import { VocalDashboard } from './VocalDashboard';
 
 interface MonitorViewProps {
   capture?: CaptureProps;
+  backing?: React.ReactNode;
   framesRef: React.MutableRefObject<PitchFrame[]>;
   latestFrame: PitchFrame | null;
   isHeldNote?: boolean;
@@ -36,6 +37,7 @@ interface MonitorViewProps {
 
 export const MonitorView: React.FC<MonitorViewProps> = ({
   capture,
+  backing,
   framesRef,
   latestFrame,
   isHeldNote = false,
@@ -93,6 +95,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
             <SlidersHorizontal size={16}/>{settings.professional ? '返回简洁模式' : '专业模式'}
           </button>
         </div>
+        {backing}
       </div>
       <section className="meter" aria-label="实时音高和声区">
         <div className="meter-note" data-held={isHeldNote} data-idle={!voiced}>
