@@ -28,7 +28,7 @@ import { VibratoAnalyzer } from './audio/dsp/vibratoAnalyzer';
 import { loadProfiles, loadSettings, saveProfiles, saveSettings } from './storage/profileStore';
 import {
   exportRecordingBackup, exportRecordingCsv, exportRecordingWav, getRecordingStorage, listRecordings,
-  restoreRecordingBackup, saveRecording, summarizeFrames, type RecordingMeta, type RecordingStorage,
+  restoreRecordingBackup, saveRecording, summarizeFrames, updateAnalysis, type RecordingMeta, type RecordingStorage,
 } from './storage/recordingStore';
 import { MonitorView } from './components/MonitorView';
 import { CalibrationView } from './components/CalibrationView';
@@ -396,14 +396,13 @@ export const App: React.FC = () => {
     setErrorBanner(null);
     try {
       // 先保存原声。曲线按 WAV 从零分析，独立于实时缓存、清屏和推理积压。
-      await saveRecording(rec);
+      const saved = await saveRecording(rec);
       setUnsaved(null);
       setSaveProgress(0);
       try {
         const result = await vocalAudioEngine.analyzeAudioFile(audioBlob, analysis.profile,
           analysis.a4Hz, analysis.confidenceThreshold, setSaveProgress, analysis.originalGateDb);
-        await saveRecording({ ...rec, ...summarizeFrames(result.frames),
-          durationSec: rec.durationSec, frames: result.frames });
+        await updateAnalysis({ ...saved, frames: result.frames });
       } catch (err) {
         setErrorBanner('原声已保存，曲线分析失败，可在存档中重解析。' + String(err));
       }

@@ -133,6 +133,35 @@ async function checkMigration() {
   await s.saveRecording({ ...newRec, id: 'live-5', audioBlob });
   check((await s.loadRecording('live-5')).audioId === saved.audioId && (await s.getRecordingStorage()).audioCount === 3,
     '先存原声再存帧，不增加音频副本');
+  const temp = await s.saveRecording({...newRec,id:'analysis',frames:[],audioBlob});
+  const prior = await s.loadRecording('analysis');
+  check(temp?.audioId && temp.audioId === prior.audioId, '新原声需要返回已提交的 ID');
+  await s.updateRecordingNote('analysis','另一页刚刚更新');
+  const changed = await s.updateAnalysis({...prior,title:'旧标题',durationSec:99,frames:detail2.frames});
+  check(changed.note === '另一页刚刚更新' && changed.durationSec === prior.durationSec &&
+    changed.title === prior.title && changed.frameCount === 11, '只提交分析字段，保留新备注、标题和原时长');
+  const put = IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put = function (...args) {
+    if (this.name === 'recordings_frames') throw new DOMException('模拟曲线失败','QuotaExceededError');
+    return put.apply(this,args);
+  };
+  let failure;
+  try { await s.updateAnalysis(prior); } catch(e) { failure=e; }
+  finally { IDBObjectStore.prototype.put = put; }
+  const rolled = await s.loadRecording('analysis');
+  check(failure?.name === 'QuotaExceededError' && rolled.frameCount===11 && rolled.frames.length===11,
+    '曲线失败必须回滚元数据与帧');
+  const stale = async () => {
+    try { await s.updateAnalysis(prior); } catch(e) { return e.message.includes('变更'); }
+    return false;
+  };
+  await s.deleteRecording('analysis');
+  check(await stale() && !(await s.listRecordings()).some(r=>r.id==='analysis'), '旧页面不能复活已删除原声');
+  const replacement = await s.saveRecording({...newRec,id:'analysis',audioBlob});
+  check(replacement.audioId!==prior.audioId && await stale(), '同 ID 换原声时拒绝旧分析');
+  await s.deleteRecording('analysis');
+  const silent = await s.loadRecording('no-audio');
+  check(!(await s.updateAnalysis(silent)).audioId,'无原声旧档可以更新曲线');
   // 任一步同步失败，事务内此前排队的请求也会被中止，不能留下未捕获的拒绝。
   for (const [table, method] of [['recordings_audio','add'], ['recordings_meta','put'], ['recordings_frames','put']]) {
     const write = IDBObjectStore.prototype[method];

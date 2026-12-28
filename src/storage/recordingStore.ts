@@ -42,7 +42,7 @@ function newAudioId() {
   return Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('');
 }
 
-function splitRecording(rec: RecordingDetail, audioId?: string, audioBytes = 0) {
+function prepareAnalysis(rec: RecordingDetail) {
   const { frames, audioBlob, ...rest } = rec;
   if (!Array.isArray(frames) || !Number.isFinite(rec.createdAt) || !rec.id ||
       (audioBlob != null && !(audioBlob instanceof Blob))) {
@@ -50,10 +50,13 @@ function splitRecording(rec: RecordingDetail, audioId?: string, audioBytes = 0) 
   }
   // 每条曲线单独存为 UTF-8 Blob。备份和原子恢复可复用 Blob，无需同时反序列化整库帧。
   const curve = new Blob([JSON.stringify(frames)], {type: 'application/json'});
-  const meta: RecordingMeta = {
-    ...rest, ...summarizeFrames(frames), durationSec: archiveDuration(rec),
-    audioId, audioBytes, frameCount: frames.length, frameBytes: curve.size,
-  };
+  const stats = { ...summarizeFrames(frames), frameCount:frames.length, frameBytes:curve.size };
+  return { rest, stats, curve };
+}
+
+function splitRecording(rec: RecordingDetail, audioId?: string, audioBytes = 0) {
+  const { rest, stats, curve } = prepareAnalysis(rec);
+  const meta: RecordingMeta = { ...rest, ...stats, durationSec:archiveDuration(rec), audioId, audioBytes };
   return { curve, meta };
 }
 
@@ -316,7 +319,7 @@ function serialized<Args extends unknown[], Result>(operation: (...args: Args) =
 }
 
 export const saveRecording = serialized(async (rec: RecordingDetail) => {
-  await writeAll(async tx => {
+  return writeAll(async tx => {
     const meta = tx.objectStore('recordings_meta');
     const existing = await meta.get(rec.id);
     if (existing && rec.audioId && existing.audioId !== rec.audioId) {
@@ -340,6 +343,25 @@ export const saveRecording = serialized(async (rec: RecordingDetail) => {
     if (fresh && audioId) await tx.objectStore('recordings_audio').add(fresh, audioId);
     await meta.put(part.meta);
     await tx.objectStore('recordings_frames').put(part.curve, rec.id);
+    return part.meta;
+  });
+});
+
+// 串行写锁不保证页面持有的详情仍然新鲜。只合并本次分析，保留其他页面保存的备注。
+export const updateAnalysis = serialized(async (rec: RecordingDetail) => {
+  const { stats, curve } = prepareAnalysis(rec);
+  return writeAll(async tx => {
+    const meta = tx.objectStore('recordings_meta');
+    const current = await meta.get(rec.id);
+    if (!current || current.audioId !== rec.audioId) {
+      throw new Error('原录音已删除或变更，请刷新存档后重试。');
+    }
+    const next: RecordingMeta = {
+      ...current, ...stats, durationSec:current.durationSec, analysis:rec.analysis,
+    };
+    await meta.put(next);
+    await tx.objectStore('recordings_frames').put(curve, rec.id);
+    return next;
   });
 });
 

@@ -32,7 +32,7 @@ import {
   analyzeRecordingReport,
   deleteRecording, loadAudio, loadRecording, updateRecordingNote,
   type RecordingMeta, type RecordingDetail,
-  saveRecording,
+  saveRecording, updateAnalysis,
   summarizeFrames,
 } from '../storage/recordingStore';
 import { PitchRollCanvas } from './PitchRollCanvas';
@@ -381,8 +381,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
       durationSec: activeRec.durationSec,
       frames: previewFrames,
     };
+    let saved: RecordingMeta;
     try {
-      await saveRecording(updatedRec);
+      saved = await updateAnalysis(updatedRec);
     } catch (err) {
       onError('微调保存失败，当前档案未更改。' + String(err));
       return;
@@ -390,7 +391,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     const profileSaved = onUpdateProfile(nextProfile);
     await onRefresh();
     if (request !== generation.current) return;
-    setActiveRec(updatedRec);
+    setActiveRec({ ...updatedRec, ...saved });
     setTuneDirty(false);
     if (!profileSaved) {
       onError('此录音的微调已保存，个人档案写入失败。请检查存储空间后重试。');
