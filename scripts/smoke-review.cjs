@@ -192,9 +192,11 @@ async function check(page) {
   const panel = page.getByRole('region',{name:'参考旋律对照'});
   await panel.getByRole('button',{name:/参考旋律/}).click();
   const file = page.locator('input[aria-label="导入参考清唱"]');
+  const shared = panel.getByText(/同一原声 · 分析对照/);
   const ref = singing(330,false);
   await file.setInputFiles({name:'test-reference.wav', mimeType:'audio/wav', buffer:ref});
   await panel.getByText(/test-reference/).waitFor();
+  assert.equal(await shared.count(),0);
   await panel.getByText(/暂不评分/).waitFor();
   const canvas = page.locator('.roll-stage canvas');
   const guide = async () => {
@@ -241,6 +243,8 @@ async function check(page) {
   assert.equal(await page.locator('audio').count(),1);
   await panel.getByRole('combobox').selectOption({index:1});
   await panel.getByText(/参考虚线.*mixed/).waitFor();
+  assert.equal(await shared.count(),1,'另存的分析引用同一份原声');
+  await layout('shared');
   assert.ok(await guide(), '存档参考可见');
   await button('参考延后 0.05 秒').click();
   await page.getByRole('slider', {name:'播放进度'}).press('Home');
@@ -251,10 +255,12 @@ async function check(page) {
   assert.ok(await refAudio.evaluate(el=>el.currentTime >= 3.95 && el.currentTime <= 4 && !el.error));
   played.add(savedUrl);
   await button('移除参考').click();
+  assert.equal(await shared.count(),0);
   const silence = Buffer.from(ref);
   silence.fill(0,44);
   await file.setInputFiles({name:'silent.wav',mimeType:'audio/wav',buffer:silence});
   await panel.getByText(/没有检测到参考音高/).waitFor();
+  assert.equal(await shared.count(),0);
   assert.equal(await guide(),null);
   assert.deepEqual(await csv(),base);
   await button('返回列表').click();

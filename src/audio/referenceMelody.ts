@@ -21,6 +21,11 @@ export interface ReferenceMelody extends Alignment {
   points: readonly MelodyPoint[];
   durationSec: number;
   audio?: Blob;
+  audioId?: string;
+}
+
+export function sameSource(takeId?:string, referenceId?:string) {
+  return Boolean(takeId && referenceId && takeId === referenceId);
 }
 
 export function makeMelody(

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Pause, Play, Upload, X } from 'lucide-react';
 import { vocalAudioEngine } from '../audio/audioEngine';
-import { makeMelody, mapTime, overlap, type MelodyPoint, type ReferenceMelody } from '../audio/referenceMelody';
+import { makeMelody, mapTime, overlap, sameSource, type MelodyPoint, type ReferenceMelody } from '../audio/referenceMelody';
 import { evaluatePitch, type Match } from '../audio/melodyComparison';
 import type { MelodyRequest } from '../audio/workers/melodyWorker';
 import type { CalibrationProfile, PitchFrame } from '../audio/types';
@@ -9,6 +9,7 @@ import { loadAudio, loadRecording, type RecordingMeta } from '../storage/recordi
 
 interface Props {
   takeId: string;
+  takeAudioId?: string;
   takeFrames: readonly PitchFrame[];
   duration: number;
   recordings: RecordingMeta[];
@@ -32,7 +33,7 @@ function describeShift(n:number) {
 }
 
 export function ReferencePanel({
-  takeId, takeFrames, duration, recordings, profile, tuning, threshold, reference, onChange, playing, onPlay,
+  takeId, takeAudioId, takeFrames, duration, recordings, profile, tuning, threshold, reference, onChange, playing, onPlay,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
@@ -74,7 +75,8 @@ export function ReferencePanel({
         const saved = await loadRecording(source.id);
         const points = makeMelody(saved.frames, tuning);
         const audio = saved.audioId ? await loadAudio(saved.audioId) : undefined;
-        result = { title: saved.title, points, audio, durationSec: saved.durationSec, semitones: 0, offsetSec: 0 };
+        result = { title: saved.title, points, audio, audioId:saved.audioId,
+          durationSec: saved.durationSec, semitones: 0, offsetSec: 0 };
       }
       if (request !== generation.current) return;
       if (!overlap(duration, result.durationSec, 0)) throw Error('录音时长异常，请先重解析。');
@@ -111,7 +113,10 @@ export function ReferencePanel({
       setLastShift(result.semitones);
       onChange(result);
     } catch (err) {
-      if (request === generation.current) setError('参考加载失败。' + (err instanceof Error ? err.message : String(err)));
+      if (request === generation.current) {
+        setError('参考加载失败。' + (err instanceof Error ? err.message : String(err)) +
+          (reference ? '已保留之前的参考。' : ''));
+      }
     } finally {
       if (request === generation.current) setProgress(null);
     }
@@ -161,6 +166,11 @@ export function ReferencePanel({
         </>}
       </div>
       {error && <p role="alert" className="mb-2 break-words text-xs text-red-700">{error}</p>}
+      {sameSource(takeAudioId, reference?.audioId) && (
+        <p role="status" className="mb-2 rounded-lg bg-amber-50 px-2 py-1.5 text-xs leading-5 text-amber-900">
+          <strong>同一原声 · 分析对照</strong>，不计入练习进步。
+        </p>
+      )}
       {reference && match && (
         <div className="border-t border-border pb-2 text-xs" aria-label="音准评价" role="region" aria-live="polite">
           {match.ok ? <>

@@ -635,7 +635,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
           <div className="flex flex-col gap-2.5 lg:col-span-8 xl:col-span-9">
             <ReferencePanel key={`reference-${activeRec.id}`} takeId={activeRec.id} duration={activeRec.durationSec}
-              takeFrames={activeRec.frames}
+              takeFrames={activeRec.frames} takeAudioId={activeRec.audioId}
               recordings={recordings} profile={previewProfile} tuning={activeRec.analysis?.a4Hz ?? settings.a4Hz}
               threshold={activeRec.analysis?.confidenceThreshold ?? settings.confidenceThreshold}
               reference={reference} onChange={next => {

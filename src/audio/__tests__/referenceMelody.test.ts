@@ -1,5 +1,13 @@
 import { expect, it } from 'vitest';
-import { makeMelody, overlap, firstVisible, melodyPitch } from '../referenceMelody';
+import { makeMelody, overlap, firstVisible, melodyPitch, sameSource } from '../referenceMelody';
+
+it('同源对照需要双方有相同的原声 ID',()=>{
+  expect(sameSource('audio-1','audio-1')).toBe(true);
+  expect(sameSource('audio-1','audio-2')).toBe(false);
+  expect(sameSource(undefined,undefined)).toBe(false);
+  expect(sameSource('','')).toBe(false);
+  expect(sameSource('audio-1',undefined)).toBe(false);
+});
 
 const tone = (timeSec: number, frequencyHz=440) => ({ timeSec, frequencyHz, voiced: frequencyHz > 0 });
 
