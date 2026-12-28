@@ -32,6 +32,25 @@ function match(take:MelodyPoint[], reference=ref) {
 }
 
 describe('参考旋律对齐', () => {
+  for (const direction of [1,-1]) {
+    it.each([-14,-13,-12,0,12,13,14])(`等距${direction>0?'上行':'下行'}整体移调 %i，不能用错位掩盖越界`, delta => {
+      const reference=Array.from({length:400},(_,i)=>({
+        midi:60+direction*(2*Math.floor(i/40)-9),timeSec:i*.016,confidence:.98,start:i%40===0,
+      }));
+      const take=reference.map(p=>({...p,midi:p.midi+delta}));
+      if (Math.abs(delta)>12) {
+        const m=compareMelodies(take,reference);
+        expect(m.ok).toBe(false);
+        if (!m.ok) expect(m.reason).toMatch(/范围|超出|多个/);
+      } else {
+        const {m,score}=match(take,reference);
+        expect(m.semitones).toBe(delta);
+        expect(Math.abs(m.offsetSec)).toBeLessThan(.08);
+        expect(score.adjusted).toBeGreaterThanOrEqual(.95);
+      }
+    });
+  }
+
   it.each([2,12,-2,-12])('连续有声、每音半段偏离 %i 半音，不能规整成整段移调', delta => {
     // 变换时值及偏离位置。start 同时涵盖音高大跳，不能把它等同于换气。
     for (const [length,offset] of [[48,24],[36,0],[56,14]]) {

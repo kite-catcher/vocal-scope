@@ -52,8 +52,11 @@ function coarse(take:Track, ref:Track) {
   const scales = new Set([1, .8, .85, .9, .95, 1.05, 1.1, 1.15, 1.2, 1.25]);
   if (ratio>=.8 && ratio<=1.25) scales.add(ratio);
   const probes = sample(ref,420);
-  const votes = new Float64Array(25);
+  // 搜索范围比可用移调范围宽。超界调差也要参与比较，防止靠错开一个音强行入围。
+  const limit=16;
+  const votes = new Float64Array(limit*2+1);
   let best = { merit: -1, scale:1, origin:start, shift:0 };
+  const candidates: (typeof best)[]=[];
   function consider(scale:number, origin:number) {
     votes.fill(0);
     for (const p of probes) {
@@ -62,13 +65,16 @@ function coarse(take:Track, ref:Track) {
       const delta=pitch-p.midi;
       const center=Math.round(delta);
       for (let n=center-1; n<=center+1; n++) {
-        if (n>=-12 && n<=12) votes[n+12]+=Math.max(0,1-Math.abs(delta-n));
+        if (Math.abs(n)<=limit) votes[n+limit]+=Math.max(0,1-Math.abs(delta-n));
       }
     }
     const edgePenalty = .012 * (Math.min(2,Math.abs(origin-start)) + Math.min(2,Math.abs(origin+span*scale-end)));
     for (let i=0;i<votes.length;i++) {
       const merit=votes[i]/probes.length-edgePenalty-.008*Math.abs(1-scale);
-      if (merit>best.merit) best={merit,scale,origin,shift:i-12};
+      if (merit<best.merit-.03) continue;
+      const candidate={merit,scale,origin,shift:i-limit};
+      candidates.push(candidate);
+      if (merit>best.merit) best=candidate;
     }
   }
   for (const scale of scales) {
@@ -83,7 +89,11 @@ function coarse(take:Track, ref:Track) {
     if (scale<.8 || scale>1.25) continue;
     for (let k=-6;k<=6;k++) consider(scale,seed.origin+k*hop);
   }
-  return best;
+  const endAt=(c:typeof best)=>c.origin+span*c.scale;
+  const alternative=candidates.filter(c=>c.shift!==best.shift &&
+    Math.max(Math.abs(c.origin-best.origin),Math.abs(endAt(c)-endAt(best)))>.24)
+    .sort((a,b)=>b.merit-a.merit)[0];
+  return {...best,alternative};
 }
 
 // 窄带动态时间规整。路径仅可走 (1,1)、(1,2)、(2,1)，不能把漏唱折叠成一个点。
@@ -197,6 +207,12 @@ export function compareMelodies(take:Track, reference:Track): Match {
   if (Math.min(a.length,b.length)<minPoints) return {ok:false, reason:'有效演唱太短，请选择有连续音高的同一句清唱。'};
   if (!varied(a.map(p=>p.midi)) || !varied(b.map(p=>p.midi))) return {ok:false, reason:'音高变化太少，无法可靠对齐。请选有多个不同音的乐句。'};
   const fit=coarse(a,b);
+  if (Math.abs(fit.shift)>12) {
+    return {ok:false, reason:'整体调差可能超出 ±12 半音范围，请核对参考选段。'};
+  }
+  if (fit.alternative && fit.merit-fit.alternative.merit<.03) {
+    return {ok:false, reason:'多个起唱位置对应不同调差，无法可靠估计。'};
+  }
   const linear=linearTime(b,fit.origin,fit.scale);
   const base=differences(take,reference,linear);
   const local=timePath(a,b,fit);
