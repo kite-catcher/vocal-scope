@@ -18,11 +18,6 @@ const autoOpen = args.includes('--open');
 const portIdx = args.indexOf('--port');
 const port = portIdx >= 0 ? Number(args[portIdx + 1]) || (useHttps ? 8443 : 4173) : useHttps ? 8443 : 4173;
 
-if (!fs.existsSync(distDir) || !fs.existsSync(path.join(distDir, 'index.html'))) {
-  console.error('[serve] 未检测到 dist/index.html，请先执行 npm run build');
-  process.exit(1);
-}
-
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -57,19 +52,15 @@ function getLanIPv4() {
 }
 
 function findOpenSsl() {
-  const candidates = [
-    'D:\\code\\Git\\usr\\bin\\openssl.exe',
-    'openssl.exe',
-    'openssl',
-  ];
-  for (const c of candidates) {
-    if (c.includes('\\')) {
-      if (fs.existsSync(c)) return c;
-    } else {
-      return c;
-    }
+  const exe = process.platform === 'win32' ? 'openssl.exe' : 'openssl';
+  const dirs = (process.env.PATH ?? '').split(path.delimiter).filter(path.isAbsolute);
+  const candidates = dirs.map(dir => path.join(dir, exe));
+  if (process.env.VOCALSCOPE_OPENSSL) candidates.unshift(process.env.VOCALSCOPE_OPENSSL);
+  // Git for Windows 常只将 cmd 目录加入 PATH。
+  for (const dir of dirs) {
+    if (fs.existsSync(path.join(dir, 'git.exe'))) candidates.push(path.resolve(dir, '../usr/bin', exe));
   }
-  return null;
+  return candidates.find(file => path.isAbsolute(file) && fs.statSync(file, {throwIfNoEntry:false})?.isFile());
 }
 
 function ensureSelfSignedCert(lanIp) {
@@ -85,7 +76,7 @@ function ensureSelfSignedCert(lanIp) {
 
   const openssl = findOpenSsl();
   if (!openssl) {
-    console.error('[serve] 未找到 OpenSSL，请确认已安装 Git（默认路径 D:\\code\\Git\\usr\\bin\\openssl.exe）。');
+    console.error('[serve] 未找到 OpenSSL，请将 OpenSSL 加入 PATH 或设置 VOCALSCOPE_OPENSSL 绝对路径。');
     process.exit(1);
   }
 
@@ -139,90 +130,109 @@ function ensureSelfSignedCert(lanIp) {
   return { keyPath, certPath };
 }
 
-function requestHandler(req, res) {
-  const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
-  if (urlPath === '/healthz') {
-    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('ok');
-    return;
+export function staticHandler(directory) {
+  const root = fs.realpathSync(directory);
+  function inside(file) {
+    const rel = path.relative(root, file);
+    return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep);
   }
-
-  let filePath = path.join(distDir, urlPath === '/' ? 'index.html' : urlPath);
-  const resolved = path.resolve(filePath);
-  if (!resolved.startsWith(distDir)) {
-    res.writeHead(403);
-    res.end('Forbidden');
-    return;
-  }
-
-  if (!fs.existsSync(resolved) || fs.statSync(resolved).isDirectory()) {
-    // 静态资源缺失则返回 404，前端路由回落 index.html
-    if (path.extname(urlPath)) {
-      res.writeHead(404);
-      res.end('Not Found');
+  return (req, res) => {
+    const fail = code => res.writeHead(code).end(http.STATUS_CODES[code]);
+    let urlPath;
+    try {
+      urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+    } catch {
+      return fail(400);
+    }
+    if (!urlPath.startsWith('/') || /[\\:\x00-\x1f\x7f]/.test(urlPath)) return fail(400);
+    if (urlPath === '/healthz') {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }).end('ok');
       return;
     }
-    filePath = path.join(distDir, 'index.html');
-  } else {
-    filePath = resolved;
-  }
 
-  const ext = path.extname(filePath).toLowerCase();
-  const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-  const headers = {
-    'Content-Type': contentType,
-    'Cache-Control': ext === '.html' || filePath.endsWith('sw.js') ? 'no-cache' : 'public, max-age=3600',
-  };
-  res.writeHead(200, headers);
-  fs.createReadStream(filePath).pipe(res);
-}
-
-const lanIp = getLanIPv4();
-let server;
-
-if (useHttps) {
-  const { keyPath, certPath } = ensureSelfSignedCert(lanIp);
-  server = https.createServer(
-    {
-      key: fs.readFileSync(keyPath),
-      cert: fs.readFileSync(certPath),
-    },
-    requestHandler
-  );
-} else {
-  server = http.createServer(requestHandler);
-}
-
-const proto = useHttps ? 'https' : 'http';
-server.listen(port, '0.0.0.0', () => {
-  const localUrl = `${proto}://localhost:${port}/`;
-  const lanUrl = `${proto}://${lanIp}:${port}/`;
-  console.log('');
-  console.log('======================================================');
-  console.log('  声鸢 VocalKite 本地服务已启动');
-  console.log(`  PC 本机访问:   ${localUrl}`);
-  if (useHttps) {
-    console.log(`  安卓局域网访问: ${lanUrl}`);
-    console.log('  提示: 手机首次打开会提示自签名证书，点击「高级 → 继续前往」');
-    console.log('        进入后可点浏览器菜单「添加到主屏幕」离线使用！');
-    console.log('');
-    qrcode.generate(lanUrl, { small: true });
-  } else {
-    console.log('  提示: 如需安卓手机局域网麦克风访问，请使用 npm run serve:lan');
-  }
-  console.log('======================================================');
-  console.log('');
-
-  if (autoOpen && process.platform === 'win32') {
+    let file = path.resolve(root, '.' + urlPath);
+    if (!inside(file)) return fail(403);
     try {
-      const child = spawn('cmd.exe', ['/c', 'start', '', localUrl], {
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-      child.unref();
-    } catch {
-      // 自动打开失败时用户仍可手动点击终端打印的地址
+      const stat = fs.statSync(file, {throwIfNoEntry:false});
+      if (!stat || stat.isDirectory()) {
+        if (path.extname(urlPath)) return fail(404);
+        file = path.join(root, 'index.html');
+      } else if (!stat.isFile()) return fail(403);
+      file = fs.realpathSync(file);
+      if (!inside(file)) return fail(403);
+    } catch (err) {
+      return fail(err.code === 'ENOENT' ? 404 : 403);
     }
+    const ext = path.extname(file).toLowerCase();
+    const stream = fs.createReadStream(file);
+    stream.on('error', err => {
+      if (res.headersSent) res.destroy();
+      else fail(err.code === 'ENOENT' ? 404 : 500);
+    });
+    res.on('close', () => stream.destroy());
+    stream.once('open', () => {
+      res.writeHead(200, {
+        'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+        'Cache-Control': ext === '.html' || file.endsWith('sw.js') ? 'no-cache' : 'public, max-age=3600',
+      });
+      stream.pipe(res);
+    });
+  };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (!fs.existsSync(path.join(distDir, 'index.html'))) {
+    console.error('[serve] 未检测到 dist/index.html，请先执行 npm run build');
+    process.exit(1);
   }
-});
+  const requestHandler = staticHandler(distDir);
+  const lanIp = getLanIPv4();
+  let server;
+
+  if (useHttps) {
+    const { keyPath, certPath } = ensureSelfSignedCert(lanIp);
+    server = https.createServer(
+      {
+        key: fs.readFileSync(keyPath),
+        cert: fs.readFileSync(certPath),
+      },
+      requestHandler
+    );
+  } else {
+    server = http.createServer(requestHandler);
+  }
+
+  const proto = useHttps ? 'https' : 'http';
+  server.listen(port, '0.0.0.0', () => {
+    const localUrl = `${proto}://localhost:${port}/`;
+    const lanUrl = `${proto}://${lanIp}:${port}/`;
+    console.log('');
+    console.log('======================================================');
+    console.log('  声鸢 VocalKite 本地服务已启动');
+    console.log(`  PC 本机访问:   ${localUrl}`);
+    if (useHttps) {
+      console.log(`  安卓局域网访问: ${lanUrl}`);
+      console.log('  提示: 手机首次打开会提示自签名证书，点击「高级 → 继续前往」');
+      console.log('        进入后可点浏览器菜单「添加到主屏幕」离线使用！');
+      console.log('');
+      qrcode.generate(lanUrl, { small: true });
+    } else {
+      console.log('  提示: 如需安卓手机局域网麦克风访问，请使用 npm run serve:lan');
+    }
+    console.log('======================================================');
+    console.log('');
+
+    if (autoOpen && process.platform === 'win32') {
+      try {
+        const child = spawn('cmd.exe', ['/c', 'start', '', localUrl], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        child.unref();
+      } catch {
+        // 自动打开失败时用户仍可手动点击终端打印的地址
+      }
+    }
+  });
+}

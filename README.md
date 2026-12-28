@@ -125,6 +125,8 @@ npm run serve:pc
 ```
 浏览器打开 `http://localhost:4173/` 即可使用。
 
+启动脚本可用 `VOCALSCOPE_NODE_DIR` 指定 Node 24 所在目录，也会检查项目上两级的 `node24` 和系统 PATH。局域网首次生成证书时，可用 `VOCALSCOPE_OPENSSL` 指定 OpenSSL 可执行文件的绝对路径，或使用 PATH 和 Git for Windows 自带的 OpenSSL。已有同地址证书会继续使用。
+
 ### 2. 安卓手机离线 PWA（推荐，免装 APK）
 双击 `start-android-lan.bat`，或执行：
 ```powershell

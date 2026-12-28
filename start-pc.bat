@@ -1,6 +1,7 @@
 @echo off
 chcp 65001 >nul
-set "PATH=D:\code\node24;%PATH%"
+if exist "%~dp0..\..\node24\node.exe" set "PATH=%~dp0..\..\node24;%PATH%"
+if defined VOCALSCOPE_NODE_DIR set "PATH=%VOCALSCOPE_NODE_DIR%;%PATH%"
 cd /d "%~dp0"
 
 if not exist "dist\index.html" (
