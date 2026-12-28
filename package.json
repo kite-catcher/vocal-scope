@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.6.0-alpha.4",
   "type": "module",
-  "description": "声域视界 VocalScope — 跨平台高精度人声音高、真假声/混声/气声与音域检测软件",
+  "description": "声鸢 VocalKite — 跨平台高精度人声音高、真假声/混声/气声与音域检测软件",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build && node scripts/check-wasm.mjs",

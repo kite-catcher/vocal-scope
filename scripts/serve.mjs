@@ -99,7 +99,7 @@ function ensureSelfSignedCert(lanIp) {
     'x509_extensions = v3_ext',
     '',
     '[dn]',
-    'CN = VocalScope Local LAN',
+    'CN = VocalKite Local LAN',
     '',
     '[v3_ext]',
     'subjectAltName = @alt_names',
@@ -199,7 +199,7 @@ server.listen(port, '0.0.0.0', () => {
   const lanUrl = `${proto}://${lanIp}:${port}/`;
   console.log('');
   console.log('======================================================');
-  console.log('  声域视界 VocalScope 本地服务已启动');
+  console.log('  声鸢 VocalKite 本地服务已启动');
   console.log(`  PC 本机访问:   ${localUrl}`);
   if (useHttps) {
     console.log(`  安卓局域网访问: ${lanUrl}`);

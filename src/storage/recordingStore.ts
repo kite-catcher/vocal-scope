@@ -457,7 +457,7 @@ export const restoreRecordingBackup = serialized(async (file: Blob) => {
 export async function exportRecordingBackup(): Promise<boolean> {
   const backup = await createRecordingBackup();
   const date = new Date().toISOString().slice(0, 10);
-  return exportBlob(backup, `VocalScope-${date}.vsbackup`, 'application/octet-stream');
+  return exportBlob(backup, `VocalKite-${date}.vsbackup`, 'application/octet-stream');
 }
 
 export async function exportRecordingCsv(input: RecordingMeta | RecordingDetail): Promise<void> {
@@ -562,7 +562,7 @@ async function writeChunks(blob: Blob) {
 }
 
 function sanitizeFilename(name: string): string {
-  return name.replace(/[\\/:*?"<>|]/g, '_').trim() || 'vocalscope-recording';
+  return name.replace(/[\\/:*?"<>|]/g, '_').trim() || 'vocalkite-recording';
 }
 
 function triggerDownload(blob: Blob, filename: string): void {

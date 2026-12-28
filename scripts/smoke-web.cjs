@@ -83,6 +83,7 @@ async function smoke(context) {
     await button(label).click();
     const file = await event;
     assert.ok(file.suggestedFilename().endsWith(extension));
+    if (extension === '.vsbackup') assert.match(file.suggestedFilename(), /^VocalKite-\d{4}-\d{2}-\d{2}\.vsbackup$/);
     return fs.readFileSync(await file.path());
   }
   async function review(name, freq) {
@@ -117,6 +118,21 @@ async function smoke(context) {
   await page.goto(origin);
   await page.getByText('SwiftF0 AI', {exact: true}).first().waitFor();
   await page.waitForFunction(async () => !!(await navigator.serviceWorker.getRegistration())?.active);
+  assert.match(await page.title(), /声鸢 VocalKite/);
+  for (const width of [320,360,390,768,1024,1080,1440]) {
+    await page.setViewportSize({width, height:width < 768 ? 800 : 900});
+    await layout('brand-'+width);
+    assert.equal(await page.locator('.app-brand strong').innerText(),width < 1080 ? '声鸢' : '声鸢 VocalKite');
+    assert.equal(await page.locator('.app-brand img').isVisible(),width >= 350);
+    assert.ok(await page.evaluate(() => {
+      const bar = [...document.querySelectorAll('.app-bar > *')].filter(el=>el.offsetWidth)
+        .map(el=>el.getBoundingClientRect());
+      return bar.every((r,i)=>r.left>=0 && r.right<=innerWidth && (!i || r.left>=bar[i-1].right-1));
+    }), '顶栏重叠 '+width);
+    await button('录制当前练唱').focus();
+    await page.keyboard.press('Tab');
+    assert.ok(await button('开始检测').evaluate(el=>el===document.activeElement));
+  }
   await layout('monitor-PC');
   await button('录制当前练唱').click();
   await button('停止并保存录音').getByText('00:01').waitFor();

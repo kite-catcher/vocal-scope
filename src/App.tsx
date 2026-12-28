@@ -479,7 +479,7 @@ export const App: React.FC = () => {
           <div className="app-brand">
             <img src="./icons/icon-192.svg" alt="" width="40" height="40" />
             <div>
-              <strong>声域视界</strong>
+              <strong>声鸢<span className="brand-en"> VocalKite</span></strong>
               <span data-testid="engine-badge" className="engine" data-state={engineState}>
                 {engineState === 'swiftf0' ? 'SwiftF0 AI' : engineState === 'loading' ? '加载模型…' : 'YIN 降级模式'}
               </span>
@@ -572,7 +572,7 @@ export const App: React.FC = () => {
           <div className="flex items-center justify-between gap-3 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-xs text-sky-200">
             <div className="flex items-center gap-2">
               <RefreshCw className="h-3.5 w-3.5 shrink-0" />
-              <span>声域视界有新版本可用。</span>
+              <span>声鸢 VocalKite 有新版本可用。</span>
             </div>
             <button
               type="button"

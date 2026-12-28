@@ -113,7 +113,7 @@ async function json(blob: Blob): Promise<unknown> {
 export async function decodeBackup(file: Blob): Promise<Snapshot> {
   const headerSize = magic.length + 4;
   if (file.size < headerSize + checksumBytes || await file.slice(0, magic.length).text() !== magic) {
-    throw new Error('无法识别备份，请选择 VocalScope 导出的 .vsbackup 文件');
+    throw new Error('无法识别备份，请选择声鸢 VocalKite 或旧版 VocalScope 导出的 .vsbackup 文件');
   }
   const payload = file.slice(0, -checksumBytes);
   const indexSize = new DataView(await file.slice(magic.length, headerSize).arrayBuffer()).getUint32(0);

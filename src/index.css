@@ -48,6 +48,7 @@ header button,main button { min-width:40px }
 .monitor-title,.monitor-heading,.monitor-tools,.monitor-tools button,.chart-heading,.chart-heading h2,.chart-heading button { display:flex }
 .app-bar { justify-content:space-between; min-height:68px; gap:14px }
 .app-brand { gap:11px; white-space:nowrap }
+@media(max-width:1079px) { .app-brand .brand-en { display:none } }
 .app-brand img { width:38px; height:38px; border-radius:10px; box-shadow:0 2px 8px rgba(0,82,204,.22),0 1px 2px rgba(15,23,42,.12) }
 .app-brand strong { font-size:17px; font-weight:600; line-height:1.25 }
 .engine { display:block; font-size:11px; font-weight:500; letter-spacing:.015em; color:var(--tertiary) }

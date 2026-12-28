@@ -12,8 +12,8 @@ export default defineConfig({
       // 图标、模型、Worklet 和 ORT 由 globPatterns 统一收集。
       includeManifestIcons: false,
       manifest: {
-        name: '声域视界 VocalScope',
-        short_name: '声域视界',
+        name: '声鸢 VocalKite',
+        short_name: '声鸢',
         description: '跨平台高精度人声音高、真声/混声/假声/气声与音域实时检测工具',
         theme_color: '#F5F5F7',
         background_color: '#F5F5F7',

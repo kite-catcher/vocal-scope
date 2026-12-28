@@ -87,7 +87,10 @@ async function checkMigration() {
   try { await s.loadAudio(detail.audioId); } catch { rejected = true; }
   check(rejected, '最后一个引用删除后回收音频');
   const without = await s.listRecordings();
-  for (const invalid of [new Blob(['bad']), backup.slice(0, -1), new Blob([backup.slice(0, -1), 'x'])]) {
+  check(await backup.slice(0, 13).text() === 'VocalScope/1\n', '旧版备份文件头不变');
+  const lastByte = new Uint8Array(await backup.slice(-1).arrayBuffer());
+  lastByte[0] ^= 1; // 固定替换字符可能与原字节相同。
+  for (const invalid of [new Blob(['bad']), backup.slice(0, -1), new Blob([backup.slice(0, -1), lastByte])]) {
     rejected = false;
     try { await s.restoreRecordingBackup(invalid); } catch { rejected = true; }
     check(rejected && JSON.stringify(await s.listRecordings()) === JSON.stringify(without),

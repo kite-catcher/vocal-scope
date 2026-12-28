@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.vocalscope.app',
-  appName: '声域视界 VocalScope',
+  appName: '声鸢 VocalKite',
   webDir: 'dist',
   android: {
     allowMixedContent: false,

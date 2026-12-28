@@ -13,6 +13,20 @@ if (!fs.existsSync(manifestPath)) {
   process.exit(1);
 }
 
+// 仅改显示名。保留包名、URI 和本地自定义资源。
+const stringsPath = path.join(path.dirname(manifestPath), 'res/values/strings.xml');
+const strings = fs.readFileSync(stringsPath, 'utf8');
+let labels = strings;
+for (const key of ['app_name', 'title_activity_main']) {
+  const entry = new RegExp(`(<string\\s+name=["']${key}["']\\s*>)([^<]*)(</string>)`, 'g');
+  const matches = [...strings.matchAll(entry)];
+  if (matches.length !== 1 || !['声域视界 VocalScope', '声鸢 VocalKite'].includes(matches[0][2].trim())) {
+    throw Error(`请核对 Android 自定义名称 ${key}，未覆盖 strings.xml。`);
+  }
+  labels = labels.replace(entry, '$1声鸢 VocalKite$3');
+}
+if (labels !== strings) fs.writeFileSync(stringsPath, labels);
+
 let manifest = fs.readFileSync(manifestPath, 'utf8');
 const perms = [
   'android.permission.RECORD_AUDIO',

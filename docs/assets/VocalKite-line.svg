@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1108" height="218" viewBox="0 0 1108 218" role="img" aria-label="声鸢 VocalKite">
+  <title>声鸢 VocalKite</title>
+  <defs>
+    <linearGradient id="wmll-kd" x1="0" y1="1" x2="1" y2="0"><stop offset="0%" stop-color="#F59E0B"/><stop offset="50%" stop-color="#EC4899"/><stop offset="100%" stop-color="#2FA4FF"/></linearGradient>
+    <linearGradient id="wmll-f0" gradientUnits="userSpaceOnUse" x1="540" y1="190" x2="780" y2="330"><stop offset="0%" stop-color="#3EB2FF"/><stop offset="100%" stop-color="#0070F3"/></linearGradient>
+    <linearGradient id="wmll-f1" gradientUnits="userSpaceOnUse" x1="670" y1="196" x2="810" y2="432"><stop offset="0%" stop-color="#0066E6"/><stop offset="100%" stop-color="#103594"/></linearGradient>
+    <linearGradient id="wmll-f2" gradientUnits="userSpaceOnUse" x1="500" y1="226" x2="674" y2="522"><stop offset="0%" stop-color="#2188FF"/><stop offset="100%" stop-color="#0055C4"/></linearGradient>
+    <linearGradient id="wmll-f3" gradientUnits="userSpaceOnUse" x1="500" y1="326" x2="802" y2="522"><stop offset="0%" stop-color="#0C44AD"/><stop offset="100%" stop-color="#0B2366"/></linearGradient>
+    <linearGradient id="wmll-tail" gradientUnits="userSpaceOnUse" x1="186" y1="780" x2="510" y2="510"><stop offset="0%" stop-color="#F59E0B"/><stop offset="36%" stop-color="#EC4899"/><stop offset="72%" stop-color="#8B5CF6"/><stop offset="100%" stop-color="#0066E6"/></linearGradient>
+    <linearGradient id="wmll-gold" gradientUnits="userSpaceOnUse" x1="184" y1="704" x2="526" y2="420"><stop offset="0%" stop-color="#F59E0B" stop-opacity="0.28"/><stop offset="48%" stop-color="#F59E0B" stop-opacity="0.72"/><stop offset="100%" stop-color="#F59E0B" stop-opacity="0.22"/></linearGradient>
+    <clipPath id="wmll-clip"><path d="M 788 196 Q 654 184 542 226 Q 512 372 498 522 Q 656 492 802 432 Q 822 304 788 196 Z"/></clipPath>
+  </defs>
+  <g transform="translate(-26.48 -24.83) scale(0.27536)"><path d="M 184 704 C 266 710, 326 626, 384 548 C 430 486, 474 452, 526 420" fill="none" stroke="url(#wmll-gold)" stroke-width="15" stroke-linecap="round" stroke-dasharray="22 26"/>
+    <path d="M 186 768 C 264 812, 336 756, 378 666 C 414 588, 456 566, 502 518" fill="none" stroke="url(#wmll-tail)" stroke-width="56" stroke-linecap="round"/>
+    <path d="M 186 768 C 264 812, 336 756, 378 666 C 414 588, 456 566, 502 518" fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="15" stroke-linecap="round"/>
+    <g>
+      <path d="M 788 196 Q 654 184 542 226 L 674 326 Z" fill="url(#wmll-f0)"/>
+      <path d="M 788 196 L 674 326 L 802 432 Q 822 304 788 196 Z" fill="url(#wmll-f1)"/>
+      <path d="M 542 226 Q 512 372 498 522 L 674 326 Z" fill="url(#wmll-f2)"/>
+      <path d="M 674 326 L 498 522 Q 656 492 802 432 Z" fill="url(#wmll-f3)"/>
+      <g clip-path="url(#wmll-clip)">
+      <circle cx="674" cy="326" r="88" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="10"/>
+      <circle cx="674" cy="326" r="146" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="9"/>
+    </g>
+      <line x1="788" y1="196" x2="498" y2="522" stroke="#FFFFFF" stroke-width="8" stroke-opacity="0.88" stroke-linecap="round"/>
+      <path d="M 542 226 Q 674 326 802 432" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-opacity="0.65" stroke-linecap="round"/>
+      <circle cx="674" cy="326" r="30" fill="#FFFFFF"/>
+      <circle cx="674" cy="326" r="14" fill="#F59E0B"/>
+      <circle cx="670" cy="322" r="4" fill="#FFF4CC"/>
+    </g></g>
+  <g transform="translate(240 47) scale(1.26)"><g fill="#151B47" aria-label="声鸢">
+    <path d="M4 10H44V3Q44 1 46 1H56V10H96V15Q96 20 91 20H56V26H89V36H11V26H44V20H4Z"/>
+    <path fill-rule="evenodd" d="M12 42H89V78H77V74H23C21 84 17 92 10 99L1 91C10 82 12 71 12 58ZM24 52V64H45V52ZM56 52V64H77V52Z"/>
+    <g transform="translate(110)">
+      <path d="M2 16L94 9V14Q94 18.5 90 19L3 25.7Z"/>
+      <path d="M40 2H52C58 16 70 27 81 30Q87 32 88 20L98 23Q96 43 82 41C62 38 48 22 40 2Z"/>
+      <path d="M37 27L49 30L45 36H81C81 56 77 61 70 61H58L55 53H66Q70 53 70 45H25V65H94L92 84Q91 99 78 99H62L59 91H76Q80 91 81 83L82 74H14V36H32Z"/>
+      <path d="M34 47Q42 50 52 56L47 63Q38 58 29 54Z M2 79H71V83Q71 88 66 88H2Z"/>
+      <path d="M64 2L74 -4L83 2L73 8Z" fill="url(#wmll-kd)"/>
+    </g>
+  </g></g>
+  <g transform="translate(552 64) scale(1.153)"><g fill="#151B47" aria-label="VocalKite">
+    <path d="M1 5H18L37 57L55 5H72L44 76H29Z"/>
+    <path fill-rule="evenodd" d="M94 21A28 28 0 1 1 94 77A28 28 0 1 1 94 21ZM94 34A15 15 0 1 0 94 64A15 15 0 1 0 94 34Z"/>
+    <path d="M178 32L168 41C164 36 160 34 155 34C146 34 140 40 140 49C140 58 146 64 155 64C161 64 164 62 169 57L179 66C173 74 165 77 155 77C138 77 126 65 126 49C126 33 138 21 155 21C166 21 173 26 178 32Z"/>
+    <path fill-rule="evenodd" d="M223 22H237V76H223V70C219 75 213 77 207 77C192 77 181 65 181 49C181 33 192 21 207 21C213 21 219 23 223 28ZM209 34A14.5 15 0 1 0 209 64A14.5 15 0 1 0 209 34Z"/>
+    <path d="M247 3H261V76H247Z M275 5H290V36L318 5H335L308 37L339 76H320L298 48L290 57V76H275Z M344 22H358V76H344Z"/>
+    <path d="M341 6Q341 5 343 4L353 -1Q354 -1 355 0L361 6L351 16L342 8Q341 7 341 6Z" fill="#0066E6"/>
+    <path d="M373 8H387V22H403V34H387V56C387 64 391 66 401 62L404 74Q400 77 391 77C380 77 373 71 373 59V34H365V22H373Z"/>
+    <path fill-rule="evenodd" d="M461 54H422Q424 65 437 65Q445 65 451 59L459 67Q451 77 436 77C419 77 407 65 407 49C407 33 419 21 435 21C452 21 464 34 461 54ZM422 44H448Q446 33 435 33Q424 33 422 44Z"/>
+  </g></g>
+</svg>

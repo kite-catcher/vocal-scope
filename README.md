@@ -1,4 +1,9 @@
-# 声域视界 VocalScope 1.6.0-alpha.4
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/VocalKite-line-dark.svg">
+  <img src="docs/assets/VocalKite-line.svg" width="420" alt="声鸢 VocalKite">
+</picture>
+
+# 声鸢 VocalKite 1.6.0-alpha.4
 
 开发接续请先看 [项目交接](CODEX_PROJECT_HANDOFF.md)。[声区复核研究](docs/register-review.md) 已冻结。请勿将个人录音、备份或测试数据提交至仓库。
 
