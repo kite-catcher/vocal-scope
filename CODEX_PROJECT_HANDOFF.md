@@ -4,7 +4,7 @@
 
 ## 1. 进度与下一步
 
-**继续开发请使用 `feature/v1.6-product`。** 当前已在 [alpha.7 基线 9f4a74e](https://github.com/kite-catcher/vocal-scope/commit/9f4a74e92d1d17cf9833d23922dc99d1552724c4) 之上完成四项 `alpha.8` 核心提交（尚未升级版本号或发版）：跨页校准并发修复（`5aca36d`）、P0 WebKit 备份恢复修复（`6c37d1b`）、P1 iPhone PWA 补齐（`16be43a`）与手机端音高画布高度及可视音域优化（`c8b6434`）。详见 [iPhone PWA 开发与验收计划](docs/superpowers/plans/2026-12-29-alpha8-apple-pwa.md) 和 [alpha.7 测试报告](VocalKite-v1.6.0-alpha.7-测试报告.md)。旧的默认分支属于另一条历史。
+**继续开发请使用 `feature/v1.6-product`。** 当前已在 [alpha.7 基线 9f4a74e](https://github.com/kite-catcher/vocal-scope/commit/9f4a74e92d1d17cf9833d23922dc99d1552724c4) 之上完成 `alpha.8` 阶段开发与清理（尚未升级版本号或发版）：跨页校准并发修复（`5aca36d`）、P0 WebKit 备份恢复修复（`6c37d1b`）、P1 iPhone PWA 补齐（`16be43a`）、手机端音高画布高度及可视音域优化（`c8b6434`）与仓库卫生清理（`46cf37e`）。完整跨机接续指引、踩坑备忘与真机反馈表详见 [alpha.8 阶段交接文档](docs/alpha8-handoff.md)、[iPhone PWA 开发与验收计划](docs/superpowers/plans/2026-12-29-alpha8-apple-pwa.md) 和 [alpha.7 测试报告](VocalKite-v1.6.0-alpha.7-测试报告.md)。旧的默认分支属于另一条历史。
 
 - **跨页校准（`5aca36d`）**：`profileStore.ts` 在 `vocalscope-profile-lock` 的 `writer` 表记录 SHA-256 摘要校验，`App.tsx` 按声部与控件保留失败草稿，修复双页并发覆盖、连续拖动重绘误判冲突及事务失败重试。原键名与备份格式不变。
 - **WebKit 备份恢复 P0（`6c37d1b`）**：`recordingBackup.ts` 按 4 MiB 块用独立字节重建每条 `frames`/`audio` Blob 并在消费后逐块释放 `detached` 缓冲，解决 WebKit 重开读回整份备份载荷问题，拒绝 0 字节空原声块并补齐多原声、共享原声、跨 4 MiB、截断、同 ID 不同音频与写入中止单测。
