@@ -136,10 +136,24 @@ async function navigation(page) {
       await page.evaluate(() => document.fonts.ready.then(() => true));
       const [full, view] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
       assert.ok(full <= view, name + ' ' + width + ': ' + full + ' > ' + view);
+      const micBox = await button(page, '开始检测').boundingBox();
+      const recBox = await button(page, '录制当前练唱').boundingBox();
+      assert.ok(micBox && micBox.height >= 40 && micBox.x + micBox.width <= width, 'mic visible ' + width);
+      assert.ok(recBox && recBox.height >= 40 && recBox.x + recBox.width <= width, 'record visible ' + width);
     }
     console.log('Navigation OK', width, height);
   }
+  // 验证放大字体（模拟辅助功能大字号）下导航与主控不溢出且可到达焦点
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = '20px'; });
+  try {
+    const [full, view] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+    assert.ok(full <= view, 'large font overflow: ' + full + ' > ' + view);
+    await button(page, '开始检测').focus();
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.includes('开始检测')), true);
+  } finally {
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+  }
 }
 
 async function restore(page, buffer, expected) {
@@ -178,6 +192,8 @@ async function check(browserType, origin, backup) {
         await button(page, '返回列表').click();
         await page.getByText(/离线 SwiftF0 AI 分析/).first().waitFor();
         backup = await download(page, '导出备份', '.vsbackup');
+        await page.getByRole('region', { name: '本机存储' }).getByText(/已请求下载备份.*确认保存/).waitFor();
+        await page.getByRole('region', { name: '本机存储' }).getByText(/添加到主屏幕/).waitFor();
         console.log('Offline WAV analysis and backup OK', backup.length);
       } else {
         await restore(page, backup, '已恢复 1 条，跳过 0 条已有记录。');
@@ -201,6 +217,7 @@ async function check(browserType, origin, backup) {
         assert.equal(after[key].hash, before[key].hash, key + ': content changed after reopen');
       }
       assert.ok((await download(page, '导出 WAV', '.wav')).equals(wav), 'WAV content changed');
+      await page.getByText(/已请求下载原声 WAV.*确认保存/).waitFor();
       console.log('Duplicate skipped, offline reload and byte-identical WAV OK');
     } finally {
       if (errors.length) console.error('Page errors', errors.slice(0, 6));

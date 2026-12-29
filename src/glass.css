@@ -172,7 +172,7 @@ html, body, #root { background: #e6f2ff }
   box-shadow: var(--glass-edge), 0 7px 26px #14265226;
   background-color: #f8fbffbd;
 }
-.bottom-tabs .app-tab { height: 54px; gap: 3px; font-size: 12px; padding: 0 }
+.bottom-tabs .app-tab { min-height: 54px; height: auto; gap: 3px; font-size: 12px; padding: 4px 2px }
 .bottom-tabs .app-tab svg { width: 21px; height: 21px }
 .app-main { padding-top: 17px }
 .monitor-title { gap: 14px; margin-bottom: 19px }
@@ -448,8 +448,13 @@ html, body, #root { background: #e6f2ff }
 @media(max-width:350px) {
   .monitor-tools svg, .meter-caption svg { display: none }
   .roll-shell .roll-tools>button { padding-inline: 2px; font-size: 12px }
-  .bottom-tabs { inset-inline: 7px }
+  .bottom-tabs { inset-inline: max(7px, env(safe-area-inset-left)) max(7px, env(safe-area-inset-right)) }
   .bottom-tabs .app-tab { font-size: 11px }
+}
+@media(max-height:480px) and (max-width:1023px) {
+  .app-bar { min-height: 56px }
+  .app-main { padding-top: 8px; padding-bottom: calc(92px + env(safe-area-inset-bottom)) }
+  .bottom-tabs .app-tab { min-height: 46px; gap: 1px }
 }
 @media(max-width:540px) and (max-height:740px) {
   .app-bar { min-height: 61px }

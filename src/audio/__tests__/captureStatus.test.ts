@@ -1,27 +1,78 @@
 import {it,expect,vi} from 'vitest';
-import { VocalAudioEngine } from '../audioEngine';
+import { describeMicError, VocalAudioEngine } from '../audioEngine';
 import {watchCapture, keepAwake} from '../captureStatus';
 
-it('只展示已报告的输入信息，静音可恢复，停止后旧事件不再影响新会话',()=>{
+it('只展示已报告的输入信息，静音可恢复，区分 suspended/interrupted，停止后旧事件不再影响新会话',()=>{
   const track = Object.assign(new EventTarget(), {readyState:'live', muted:false,
     getSettings:()=>({sampleRate:16000, deviceId:'private',noiseSuppression:false, latency:.01})});
   const ctx = Object.assign(new EventTarget(),{state:'running',sampleRate:48000});
   const collect = vi.fn();
   const stop = watchCapture(track,ctx,collect);
-  expect(collect.mock.lastCall?.[0]).toMatchObject({state:'live',rate:16000,contextRate:48000,noise:false,latencyMs:10});
+  expect(collect.mock.lastCall?.[0]).toMatchObject({state:'live',contextState:'running',rate:16000,contextRate:48000,noise:false,latencyMs:10});
   expect(collect.mock.lastCall?.[0].gain).toBeUndefined();
   expect(JSON.stringify(collect.mock.lastCall)).not.toContain('private');
   track.muted=true; track.dispatchEvent(new Event('mute'));
   expect(collect.mock.lastCall?.[0].state).toBe('muted');
   track.muted=false; track.dispatchEvent(new Event('unmute'));
   expect(collect.mock.lastCall?.[0].state).toBe('live');
+  ctx.state='suspended'; ctx.dispatchEvent(new Event('statechange'));
+  expect(collect.mock.lastCall?.[0]).toMatchObject({state:'interrupted',contextState:'suspended'});
   ctx.state='interrupted'; ctx.dispatchEvent(new Event('statechange'));
-  expect(collect.mock.lastCall?.[0].state).toBe('interrupted');
+  expect(collect.mock.lastCall?.[0]).toMatchObject({state:'interrupted',contextState:'interrupted'});
   track.readyState='ended'; track.dispatchEvent(new Event('ended'));
   expect(collect.mock.lastCall?.[0].state).toBe('ended');
   stop();
   track.dispatchEvent(new Event('mute'));
-  expect(collect).toHaveBeenCalledTimes(5);
+  expect(collect).toHaveBeenCalledTimes(6);
+});
+
+it('区分不安全页面、接口不可用、拒权、设备占用及拒绝后重新授权', async()=>{
+  const engine = new VocalAudioEngine();
+  try {
+    // 不安全页面（非 HTTPS/localhost）
+    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('window', { isSecureContext: false, location: { href: 'http://192.168.1.5/', protocol: 'http:', hostname: '192.168.1.5' } });
+    await expect(engine.startMic()).rejects.toThrow(/安全连接.*HTTPS/);
+
+    // 安全上下文但浏览器不支持 getUserMedia
+    vi.stubGlobal('window', { isSecureContext: true, location: { href: 'https://example.com/', protocol: 'https:', hostname: 'example.com' } });
+    await expect(engine.startMic()).rejects.toThrow(/不支持麦克风接口.*Safari/);
+
+    // 权限拒绝与设备占用（包括指定设备回落也走同一错误文案）
+    const deny = new DOMException('denied', 'NotAllowedError');
+    const busy = new DOMException('busy', 'NotReadableError');
+    const getUserMedia = vi.fn()
+      .mockRejectedValueOnce(deny)
+      .mockRejectedValueOnce(busy)
+      .mockRejectedValueOnce(busy);
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
+    await expect(engine.startMic()).rejects.toThrow(/麦克风权限被拒绝/);
+    await expect(engine.startMic(true, 'dev-1')).rejects.toThrow(/占用/);
+    expect(describeMicError(new DOMException('missing', 'NotFoundError'))).toMatch(/未检测到可用麦克风/);
+
+    // 重新授权后成功开启，并在 interrupted 状态下尝试 resume
+    const stop = vi.fn(), close = vi.fn(async () => {}), resume = vi.fn(async function(this: { state: string }) { this.state = 'running'; });
+    const track = Object.assign(new EventTarget(), { readyState: 'live', muted: false, stop });
+    getUserMedia.mockResolvedValueOnce({ getTracks: () => [track], getAudioTracks: () => [track] });
+    class Context extends EventTarget {
+      state = 'interrupted';
+      sampleRate = 48000;
+      resume = resume;
+      audioWorklet = { addModule: vi.fn(async () => {}) };
+      createMediaStreamSource() { return { connect: vi.fn(), disconnect: vi.fn() }; }
+      close = close;
+    }
+    vi.stubGlobal('window', { isSecureContext: true, AudioContext: Context, location: { href: 'https://example.com/' } });
+    vi.stubGlobal('AudioWorkletNode', class { port = {}; disconnect = vi.fn(); });
+    await engine.startMic();
+    expect(resume).toHaveBeenCalledOnce();
+    expect(engine.isActive()).toBe(true);
+    engine.stopMic();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it.each(['resume','worklet','permission'])('取消跟唱准备及时释放 %s 阶段的新输入',async stage=>{

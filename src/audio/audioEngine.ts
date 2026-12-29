@@ -43,6 +43,35 @@ export interface OfflineAnalysisResult {
   audioBlob: Blob;
 }
 
+export function describeMicError(err: unknown): string {
+  const domErr = err as Partial<DOMException> | null | undefined;
+  const name = domErr?.name ?? '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+    return '麦克风权限被拒绝。请在浏览器地址栏或系统隐私设置中允许访问麦克风，完成后重新点击开始。';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return '麦克风正被通话或其他应用占用，暂时无法开启。请结束占用或重新插拔耳机后再试。';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return '未检测到可用麦克风设备，请检查耳麦连接或系统输入设置后重试。';
+  }
+  if (name === 'SecurityError') {
+    return '当前页面环境不允许调用麦克风，请在顶层 HTTPS 或 localhost 页面重试。';
+  }
+  if (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError') {
+    return '当前麦克风不支持所请求的音频参数，请改选默认麦克风或关闭原始人声模式后重试。';
+  }
+  return `无法启动麦克风：${domErr?.message || String(err)}`;
+}
+
+function isInsecurePage(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (typeof window.isSecureContext === 'boolean') return !window.isSecureContext;
+  const loc = window.location;
+  if (!loc?.protocol) return false;
+  return loc.protocol === 'http:' && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(loc.hostname || '');
+}
+
 export class VocalAudioEngine {
   private worker: Worker | null = null;
   private audioCtx: AudioContext | null = null;
@@ -196,8 +225,13 @@ export class VocalAudioEngine {
   private async connectMic(rawMicMode:boolean,deviceId:string,signal?:AbortSignal) {
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (isInsecurePage()) {
+        throw new Error(
+          '当前页面未处于安全连接（HTTPS 或 localhost），浏览器禁止调用麦克风。请使用可信 HTTPS 地址或本机 localhost 打开后重试。'
+        );
+      }
       throw new Error(
-        '当前页面未处于安全上下文（HTTPS 或 localhost），浏览器禁止调用麦克风。PC 请用 localhost 打开；安卓手机请使用「局域网 HTTPS 启动脚本」扫码访问，或安装 APK 版本。'
+        '当前浏览器不支持麦克风接口。请改用 Safari、Chrome 或 Edge 打开，iPhone 可从 Safari 添加到主屏幕后使用。'
       );
     }
 
@@ -232,18 +266,10 @@ export class VocalAudioEngine {
           stream = await open(baseConstraints);
         } catch (fallbackErr) {
           signal?.throwIfAborted();
-          const domErr = fallbackErr as DOMException;
-          throw new Error(`无法启动麦克风：${domErr?.message || String(fallbackErr)}`);
+          throw new Error(describeMicError(fallbackErr));
         }
       } else {
-        const domErr = err as DOMException;
-        if (domErr?.name === 'NotAllowedError') {
-          throw new Error('麦克风权限被拒绝，请在浏览器或系统设置中允许访问麦克风后重试。');
-        }
-        if (domErr?.name === 'NotFoundError') {
-          throw new Error('未检测到可用麦克风设备，请检查耳麦或系统输入设置。');
-        }
-        throw new Error(`无法启动麦克风：${domErr?.message || String(err)}`);
+        throw new Error(describeMicError(err));
       }
     }
 
@@ -252,7 +278,7 @@ export class VocalAudioEngine {
     signal?.throwIfAborted();
     const ctx = new AudioCtxCtor({ latencyHint: 'interactive' });
     this.audioCtx = ctx;
-    if (ctx.state === 'suspended') {
+    if (ctx.state === 'suspended' || (ctx.state as string) === 'interrupted') {
       await duringStart(ctx.resume(),signal);
       signal?.throwIfAborted();
     }

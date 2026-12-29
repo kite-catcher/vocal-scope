@@ -66,7 +66,7 @@ interface ArchiveViewProps extends StoragePanelProps {
 const REG_ORDER: VocalRegister[] = ['chest', 'strong_mix', 'light_mix', 'falsetto', 'breathy'];
 
 export const ArchiveView: React.FC<ArchiveViewProps> = ({
-  backing, stopReview, inputBusy, recordings, storage, backupBlocked, fileResult, onBackup, onRestore,
+  backing, stopReview, inputBusy, recordings, storage, storageError, backupBlocked, fileResult, onBackup, onRestore,
   exporting,
   onExport,
   onRefresh,
@@ -555,7 +555,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   generation.current++;
                   setActiveRec(null);
                 }}
-                className="inline-flex h-11 cursor-pointer items-center gap-1 rounded-full bg-bg px-3 text-xs font-medium text-[#0058c4] hover:bg-[#e7f1ff]"
+                className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full bg-bg px-3 py-2 text-xs font-medium text-[#0058c4] hover:bg-[#e7f1ff]"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 返回列表
@@ -586,7 +586,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   disabled={reanalyzing}
                   onClick={() => void handleReanalyzeWithLatestEngine()}
                   title="重新分析原音频并保留原存档"
-                  className="inline-flex h-11 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full bg-[#e7f1ff] text-xs font-semibold text-[#0058c4] hover:bg-[#d8e8ff] disabled:opacity-50"
+                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full bg-[#e7f1ff] px-3 py-2 text-xs font-semibold text-[#0058c4] hover:bg-[#d8e8ff] disabled:opacity-50"
                 >
                   {reanalyzing ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -600,7 +600,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 type="button"
                 disabled={exporting}
                 onClick={() => void onExport(recToExport, 'csv')}
-                className="inline-flex h-11 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border border-border bg-white text-xs font-medium text-foreground hover:bg-bg disabled:cursor-wait disabled:opacity-50"
+                className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border border-border bg-white px-2.5 py-2 text-xs font-medium text-foreground hover:bg-bg disabled:cursor-wait disabled:opacity-50"
               >
                 <FileSpreadsheet className="hidden h-3.5 w-3.5 text-muted min-[380px]:block" />
                 导出 CSV
@@ -610,7 +610,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   type="button"
                   disabled={exporting}
                   onClick={() => void onExport(activeRec, 'wav')}
-                  className="inline-flex h-11 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border border-border bg-white text-xs font-medium text-foreground hover:bg-bg disabled:cursor-wait disabled:opacity-50"
+                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border border-border bg-white text-xs font-medium text-foreground hover:bg-bg disabled:cursor-wait disabled:opacity-50"
                 >
                   <Download className="hidden h-3.5 w-3.5 text-muted min-[380px]:block" />
                   导出 WAV
@@ -618,6 +618,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
               )}
             </div>
           </div>
+          {fileResult && (
+            <p role="status" aria-live="polite" className="mt-2.5 text-xs font-medium text-[#0058c4]">{fileResult}</p>
+          )}
 
           {activeRec.audioBlob && (
             <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-[#eceef2] pt-3 text-xs">
@@ -709,7 +712,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setOverviewSignal((s) => s + 1)}
-                  className="min-h-11 shrink-0 cursor-pointer whitespace-nowrap text-sky-300 hover:underline"
+                  className="min-h-11 shrink-0 cursor-pointer whitespace-nowrap font-medium text-[#0058c4] hover:underline"
                 >
                   画布一屏看全曲
                 </button>
@@ -1059,7 +1062,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         )}
       </div>
 
-      <StoragePanel storage={storage} onBackup={onBackup} onRestore={onRestore}
+      <StoragePanel storage={storage} storageError={storageError} onBackup={onBackup} onRestore={onRestore}
         fileResult={fileResult} backupBlocked={backupBlocked || exporting || analyzing || !!opening} />
 
       {/* 历史录音列表 */}

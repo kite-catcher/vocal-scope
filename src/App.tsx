@@ -33,7 +33,8 @@ import { loadProfiles, loadSettings, PROFILES_KEY, ProfileConflict, ProfileSyncE
   saveSettings, type ProfileControl } from './storage/profileStore';
 import {
   exportRecordingBackup, exportRecordingCsv, exportRecordingWav, getRecordingStorage, listRecordings,
-  restoreRecordingBackup, createRecording, newRecordingId, summarizeFrames, updateAnalysis, type RecordingMeta, type RecordingStorage,
+  restoreRecordingBackup, createRecording, newRecordingId, summarizeFrames, updateAnalysis,
+  type ExportOutcome, type RecordingMeta, type RecordingStorage,
 } from './storage/recordingStore';
 import { MonitorView } from './components/MonitorView';
 import { CalibrationView } from './components/CalibrationView';
@@ -69,6 +70,7 @@ export const App: React.FC = () => {
   const [settings, setSettings] = useState<UserSettings>(() => loadSettings());
   const [recordings, setRecordings] = useState<RecordingMeta[]>([]);
   const [storage, setStorage] = useState<RecordingStorage>();
+  const [storageError, setStorageError] = useState<string | null>(null);
   const refreshId = useRef(0);
 
   const [engineState, setEngineState] = useState<'loading' | PitchEngineName>('loading');
@@ -78,6 +80,8 @@ export const App: React.FC = () => {
   const [isListening, setIsListening] = useState(false);
   const [inputStatus, setInputStatus] = useState<CaptureStatus | null>(null);
   const [inputLost, setInputLost] = useState(false);
+  const [inputInterrupted, setInputInterrupted] = useState<string | null>(null);
+  const finishRecordingRef = useRef<(anchor?: PlaybackAnchor) => Promise<void>>(async () => {});
   const [awake, setAwake] = useState(false);
   const [screen, setScreen] = useState<ScreenState>('pending');
   useEffect(() => {
@@ -91,6 +95,10 @@ export const App: React.FC = () => {
   const [clearSignal, setClearSignal] = useState(0);
   const [isHeldNote, setIsHeldNote] = useState(false);
   const [needRefresh, setNeedRefresh] = useState(false);
+  const [updatingSw, setUpdatingSw] = useState(false);
+  const [offlineReady, setOfflineReady] = useState(false);
+  const [swRegisterError, setSwRegisterError] = useState(false);
+  const [isOffline, setIsOffline] = useState(() => typeof navigator !== 'undefined' ? !navigator.onLine : false);
   const updateSwRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(null);
   const [latestLevelDb, setLatestLevelDb] = useState(-70);
   const [inferenceMs, setInferenceMs] = useState(0);
@@ -126,8 +134,17 @@ export const App: React.FC = () => {
       setFileTask('');
     }
   };
+  const formatExportOutcome = (outcome: ExportOutcome, kind: 'backup' | 'wav' | 'csv') => {
+    const label = kind === 'backup' ? '备份（.vsbackup）' : kind === 'wav' ? '原声 WAV' : '分析 CSV';
+    if (outcome === 'saved') return `${label}已保存到所选位置，请妥善保管。`;
+    if (outcome === 'requested') return `已请求下载${label}，请到浏览器下载或「文件」中确认保存。`;
+    return `已取消${kind === 'backup' ? '备份' : '导出'}，可重新选择保存位置。`;
+  };
   const exportTake = (rec: RecordingMeta | PracticeRecording, format: 'csv' | 'wav') =>
-    runFileTask('正在导出文件', () => format === 'csv' ? exportRecordingCsv(rec) : exportRecordingWav(rec));
+    runFileTask('正在导出文件', async () => formatExportOutcome(
+      await (format === 'csv' ? exportRecordingCsv(rec) : exportRecordingWav(rec)),
+      format
+    ));
   // 录制到首份 WAV 提交期间共用监听器，提交后的离线分析可以安全中断。
   const needsGuard = isRecording || !!unsaved || !!profileDraft || pendingProfiles > 0 || (saving && saveProgress === null);
   useEffect(() => {
@@ -166,18 +183,34 @@ export const App: React.FC = () => {
       if (request !== refreshId.current) return;
       setRecordings(list);
       setStorage(stats);
+      setStorageError(null);
     } catch (err) {
-      if (request === refreshId.current) setErrorBanner('无法读取本机存档。' + String(err));
+      if (request === refreshId.current) {
+        const message = '无法读取本机存档。' + String(err);
+        setStorageError(message);
+        setErrorBanner(message);
+      }
     }
   }, []);
 
   const backup = () => runFileTask('正在备份录音', async () =>
-    await exportRecordingBackup() ? '已导出备份，请妥善保存。' : '已取消备份。');
+    formatExportOutcome(await exportRecordingBackup(), 'backup'));
   const restore = (file: File) => runFileTask('正在校验并恢复录音', async () => {
     const { restored, skipped } = await restoreRecordingBackup(file);
     await refreshRecordings();
     return `已恢复 ${restored} 条，跳过 ${skipped} 条已有记录。`;
   });
+
+  // 监听网络通断，仅在离线且尚未被离线缓存接管时给出可操作提示
+  useEffect(() => {
+    const syncOnline = () => setIsOffline(!navigator.onLine);
+    window.addEventListener('online', syncOnline);
+    window.addEventListener('offline', syncOnline);
+    return () => {
+      window.removeEventListener('online', syncOnline);
+      window.removeEventListener('offline', syncOnline);
+    };
+  }, []);
 
   // 注册 PWA 更新检测横幅
   useEffect(() => {
@@ -194,10 +227,17 @@ export const App: React.FC = () => {
         onNeedRefresh() {
           setNeedRefresh(true);
         },
+        onOfflineReady() {
+          setOfflineReady(true);
+          setSwRegisterError(false);
+        },
+        onRegisterError() {
+          setSwRegisterError(true);
+        },
       });
       updateSwRef.current = updateSW;
     } catch {
-      // 非支持环境下忽略
+      setSwRegisterError(true);
     }
   }, []);
 
@@ -304,33 +344,50 @@ export const App: React.FC = () => {
         previous = player.audio;
       }
     });
-    const interrupt = () => {
-      const active = backing.view().mode || (player.audio && !player.audio.paused);
+    const interrupt = (reason: 'device' | 'hidden') => {
+      const hadBacking = Boolean(backing.view().mode || (player.audio && !player.audio.paused));
+      const hadSoloRecording = Boolean(capture.current && !backing.view().mode);
       stopReview.current?.();
       backing.stop();
       player.pause();
       backing.confirm(false);
-      if (active) setErrorBanner('音频设备或页面状态已变化，伴奏已暂停。请重新确认耳机连接。');
+      if (reason === 'hidden' && hadSoloRecording) {
+        // 切后台或锁屏时不悄悄续录：立即取出并保存已采集原声，返回前台由用户主动重启。
+        void finishRecordingRef.current();
+        vocalAudioEngine.stopMic();
+        setIsListening(false);
+        setInputInterrupted('页面已切入后台或锁屏，录制已停止并尝试保存已录部分。返回后请重新开始录制。');
+      } else if (hadBacking) {
+        setErrorBanner('音频设备或页面状态已变化，伴奏已暂停。请重新确认耳机连接。');
+      }
     };
-    const hidden = () => { if (document.hidden) interrupt(); };
-    navigator.mediaDevices?.addEventListener('devicechange',interrupt);
-    window.addEventListener('pagehide',interrupt);
-    document.addEventListener('visibilitychange',hidden);
+    const onDeviceChange = () => {
+      void refreshMicDevices();
+      interrupt('device');
+    };
+    const onPageHide = () => interrupt('hidden');
+    const onVisibility = () => {
+      if (document.hidden) interrupt('hidden');
+    };
+    navigator.mediaDevices?.addEventListener('devicechange', onDeviceChange);
+    window.addEventListener('pagehide', onPageHide);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       unsubscribe();
-      navigator.mediaDevices?.removeEventListener('devicechange',interrupt);
-      window.removeEventListener('pagehide',interrupt);
-      document.removeEventListener('visibilitychange',hidden);
+      navigator.mediaDevices?.removeEventListener('devicechange', onDeviceChange);
+      window.removeEventListener('pagehide', onPageHide);
+      document.removeEventListener('visibilitychange', onVisibility);
       backing.stop();
       player.remove();
       backing.clearLinks();
     };
-  }, [backing]);
+  }, [backing, refreshMicDevices]);
 
   const changePage = (next: AppTab) => {
     if (next === tab) return;
     backing.stop();
     backing.player.pause();
+    if (!fileBusy.current) setFileResult('');
     setTab(next);
   };
 
@@ -448,6 +505,7 @@ export const App: React.FC = () => {
       backing.resetCapture();
       if (!diagnostic) resetMonitor();
       setInputLost(false);
+      setInputInterrupted(null);
       setIsListening(true);
       void refreshMicDevices();
       return true;
@@ -500,6 +558,7 @@ export const App: React.FC = () => {
     };
     await persistTake({ rec, anchor, track:anchor ? backing.player.audio : undefined });
   };
+  finishRecordingRef.current = finishRecording;
 
   const persistTake = async (take: PendingTake) => {
     const { rec, anchor, track } = take;
@@ -525,7 +584,7 @@ export const App: React.FC = () => {
       await refreshRecordings();
     } catch (err) {
       setUnsaved(take);
-      setErrorBanner('本地保存失败，请检查存储空间。' + String(err));
+      setErrorBanner('本地保存失败（空间不足或浏览器限制存储）。请保留当前页面，优先导出临时 WAV 或重试，切勿清除网站数据。' + String(err));
       return;
     } finally {
       setSaving(false);
@@ -541,8 +600,22 @@ export const App: React.FC = () => {
       backing.stop('麦克风输入已中断，请检查耳机和麦克风。');
       backing.confirm(false);
     }
-    if (!isListening || inputStatus?.state !== 'ended') return;
+    if (!isListening || !inputStatus) return;
+    if (inputStatus.state === 'interrupted') {
+      // iOS 来电、切应用或音频焦点被抢占（AudioContext suspended/interrupted）时停止采集，不悄悄续录。
+      stopReview.current?.();
+      const hadRecording = Boolean(capture.current);
+      if (hadRecording) void finishRecording();
+      vocalAudioEngine.stopMic();
+      setIsListening(false);
+      setInputInterrupted(hadRecording
+        ? '音频会话已被系统中断，录制已停止并尝试保存已录部分。请确认通话或占用结束后重新开始。'
+        : '音频会话已暂停或被中断，检测已停止。请确认通话结束或耳机连接后重新点击「开始检测」。');
+      return;
+    }
+    if (inputStatus.state !== 'ended') return;
     // 丢失音轨时先取出已采集的 WAV，再释放音频上下文。
+    stopReview.current?.();
     if (capture.current) void finishRecording();
     vocalAudioEngine.stopMic();
     setIsListening(false);
@@ -613,6 +686,22 @@ export const App: React.FC = () => {
     }
     stopReview.current?.();
     if (await ensureMicStarted()) beginRecording();
+  };
+
+  const updateBlocked = isRecording || saving || !!unsaved || !!profileDraft ||
+    pendingProfiles > 0 || exporting || starting || !!transport.mode;
+  const offlineUncached = !Capacitor.isNativePlatform() && isOffline && !offlineReady &&
+    (swRegisterError || !('serviceWorker' in navigator) || !navigator.serviceWorker.controller);
+
+  const applyUpdate = async () => {
+    if (updateBlocked || updatingSw || !updateSwRef.current) return;
+    setUpdatingSw(true);
+    try {
+      await updateSwRef.current(true);
+    } catch {
+      setUpdatingSw(false);
+      setErrorBanner('更新未能启动，请检查网络或重新打开应用后再试。');
+    }
   };
 
   const navItems: Array<{ id: AppTab; label: string; icon: React.ReactNode }> = [
@@ -687,6 +776,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               disabled={starting || (saving && !isListening)}
+              aria-pressed={isListening}
               onClick={() => void toggleMic()}
               className="mic-control" data-active={isListening}
             >
@@ -706,77 +796,107 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {(inputLost || inputStatus?.state === 'muted' || inputStatus?.state === 'interrupted') && (
-        <div role="alert" className="mx-auto flex w-full max-w-[1500px] items-center justify-between gap-3 px-4 pt-3 text-sm text-[#854100]">
-          <span>{inputLost ? '麦克风已断开，检测已停止。请检查输入设备后重新开始。'
-            : '麦克风输入暂停，录音可能出现缺口。请检查通话或其他应用的占用情况。'}</span>
-          {inputLost && <button type="button" onClick={() => setInputLost(false)} className="min-h-11 shrink-0 px-2 text-brand">知道了</button>}
-        </div>
-      )}
-      {/* PWA 新版本更新提示横幅 */}
-      {exporting && <div role="status" className="mx-auto w-full max-w-[1600px] px-4 pt-3 text-sm text-brand">{fileTask}，请保持应用打开…</div>}
-      {storage?.lowSpace && tab !== 'archive' && (
-        <p role="alert" className="mx-auto w-full max-w-[1600px] px-4 pt-3 text-sm text-[#854100]">
-          本机可用空间不足，录音可能无法保存。请前往「存档与复盘」备份并清理旧录音。
-        </p>
-      )}
-      {needRefresh && !isRecording && !saving && !unsaved && !profileDraft && !pendingProfiles && !exporting && (
-        <div className="mx-auto mt-2.5 w-full max-w-[1600px] px-3 sm:px-5">
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-xs text-sky-200">
-            <div className="flex items-center gap-2">
-              <RefreshCw className="h-3.5 w-3.5 shrink-0" />
-              <span>声鸢 VocalKite 有新版本可用。</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => void updateSwRef.current?.(true)}
-              className="cursor-pointer shrink-0 rounded-lg bg-sky-400 px-3 py-1 font-semibold text-slate-950 hover:bg-sky-300"
-            >
-              立即更新
-            </button>
+      {(inputLost || inputInterrupted || inputStatus?.state === 'muted' || inputStatus?.state === 'interrupted') && (
+        <div role="alert" className="app-notice mx-auto mt-2.5 flex w-full max-w-[1500px] items-center justify-between gap-3">
+          <div className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[#e7b56a] bg-[#fff4de] px-3.5 py-2 text-sm text-[#6b2c00]">
+            <span>{inputLost ? '麦克风已断开，检测已停止。请检查输入设备后重新开始。'
+              : inputInterrupted ?? '麦克风输入暂停，录音可能出现缺口。请检查通话或其他应用的占用情况。'}</span>
+            {(inputLost || inputInterrupted) && (
+              <button type="button" onClick={() => { setInputLost(false); setInputInterrupted(null); }}
+                className="min-h-11 shrink-0 px-2 font-semibold text-brand">知道了</button>
+            )}
           </div>
         </div>
       )}
+      {offlineUncached && (
+        <div role="status" aria-live="polite" className="app-notice mx-auto mt-2.5 w-full max-w-[1500px]">
+          <div className="rounded-2xl border border-[#e7b56a] bg-[#fff4de] px-3.5 py-2 text-xs text-[#6b2c00]">
+            当前处于离线状态，且离线缓存尚未就绪。请先联网打开一次并等待缓存完成，再断网使用。
+          </div>
+        </div>
+      )}
+      {/* PWA 新版本更新提示横幅 */}
+      {exporting && (
+        <div role="status" aria-live="polite" className="app-notice mx-auto mt-2.5 w-full max-w-[1500px]">
+          <div className="rounded-2xl border border-[#b6d4fb] bg-[#e7f3ff] px-3.5 py-2 text-sm font-medium text-[#0b3d7a]">
+            {fileTask}，请保持应用打开…
+          </div>
+        </div>
+      )}
+      {storage?.lowSpace && tab !== 'archive' && (
+        <div role="alert" className="app-notice mx-auto mt-2.5 w-full max-w-[1500px]">
+          <p className="rounded-2xl border border-[#e7b56a] bg-[#fff4de] px-3.5 py-2 text-sm text-[#6b2c00]">
+            本机可用空间不足，录音可能无法保存。请前往「存档与复盘」备份并清理旧录音。
+          </p>
+        </div>
+      )}
+      {needRefresh && !updateBlocked && (
+        <section role="region" aria-label="版本更新" className="app-notice mx-auto mt-2.5 w-full max-w-[1500px]">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#9fc7f8] bg-[#e7f3ff] px-3.5 py-2 text-xs text-[#0b3d7a]">
+            <div className="flex items-center gap-2 font-medium">
+              <RefreshCw className="h-3.5 w-3.5 shrink-0 text-[#0058c4]" />
+              <span>声鸢 VocalKite 有新版本可用，更新不会清除已保存的本地录音。</span>
+            </div>
+            <button
+              type="button"
+              disabled={updatingSw}
+              onClick={() => void applyUpdate()}
+              className="min-h-11 cursor-pointer shrink-0 rounded-full bg-[#0061cd] px-4 py-1.5 font-semibold text-white hover:bg-[#0050ad] disabled:opacity-60"
+            >
+              {updatingSw ? '正在更新…' : '立即更新'}
+            </button>
+          </div>
+        </section>
+      )}
 
       {saving && (
-        <div role="status" className="mx-auto flex max-w-[1600px] items-center gap-3 px-4 pt-3 text-xs text-sky-200">
-          {saveProgress === null ? '正在保存原声…' :
-            saveProgress === 1 ? '正在保存曲线…' : `原声已保存 · 分析音高与声区 ${Math.floor(saveProgress * 100)}%`}
-          <progress className="min-w-0 flex-1 accent-sky-400" max={1} value={saveProgress ?? undefined} />
+        <div role="status" aria-live="polite" className="app-notice mx-auto mt-2.5 w-full max-w-[1500px]">
+          <div className="flex items-center gap-3 rounded-2xl border border-[#b6d4fb] bg-[#e7f3ff] px-3.5 py-2 text-xs font-medium text-[#0b3d7a]">
+            <span>{saveProgress === null ? '正在保存原声…' :
+              saveProgress === 1 ? '正在保存曲线…' : `原声已保存 · 分析音高与声区 ${Math.floor(saveProgress * 100)}%`}</span>
+            <progress className="min-w-0 flex-1 accent-[#0061cd]" max={1} value={saveProgress ?? undefined} />
+          </div>
         </div>
       )}
       {unsaved && !saving && (
-        <section className="mx-auto mt-3 max-w-[1600px] rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 text-sm text-amber-100">
-          <p role="alert">这段 {unsaved.rec.durationSec.toFixed(1)} 秒的原声仅临时保留。关闭或刷新应用会丢失录音，请先保存或导出。</p>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <button disabled={exporting} className="min-h-11 rounded-lg bg-amber-200 px-4 text-slate-950"
-              onClick={() => void persistTake(unsaved)}>重新保存</button>
-            <button disabled={exporting} className="min-h-11 rounded-lg border border-amber-300/50 px-4"
-              onClick={() => void exportTake(unsaved.rec, 'wav')}>{exporting ? '导出中…' : '导出 WAV'}</button>
-            <button disabled={exporting} className="min-h-11 px-3" onClick={() => {
-              if (window.confirm('确定放弃临时录音？未导出的原声将无法恢复。')) {
-                setUnsaved(null);
-                setErrorBanner(null);
-              }
-            }}>放弃临时录音</button>
+        <section aria-label="未保存录音救援" className="app-notice mx-auto mt-3 w-full max-w-[1500px]">
+          <div className="rounded-2xl border border-[#e7b56a] bg-[#fff4de] p-3.5 text-sm text-[#6b2c00]">
+            <p role="alert">这段 {unsaved.rec.durationSec.toFixed(1)} 秒的原声仅临时保留。关闭或刷新应用会丢失录音，请先保存或导出。</p>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <button type="button" disabled={exporting} className="min-h-11 rounded-full bg-amber-200 px-4 font-semibold text-[#3f1c00] hover:bg-amber-300"
+                onClick={() => void persistTake(unsaved)}>重新保存</button>
+              <button type="button" disabled={exporting} className="min-h-11 rounded-full border border-[#d69f4c] bg-white px-4 font-medium text-[#6b2c00] hover:bg-[#fff9ec]"
+                onClick={() => void exportTake(unsaved.rec, 'wav')}>{exporting ? '导出中…' : '导出 WAV'}</button>
+              <button type="button" disabled={exporting} className="min-h-11 px-3 font-medium text-[#6b2c00] underline-offset-2 hover:underline" onClick={() => {
+                if (window.confirm('确定放弃临时录音？未导出的原声将无法恢复。')) {
+                  setUnsaved(null);
+                  setErrorBanner(null);
+                }
+              }}>放弃临时录音</button>
+            </div>
+            {!exporting && fileResult && (
+              <p role="status" aria-live="polite" className="mt-2 text-xs font-medium text-[#0b3d7a]">{fileResult}</p>
+            )}
           </div>
         </section>
       )}
 
       {/* 错误或降级提示条 */}
       {profileDraft && (
-        <div role="alert" className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center gap-3 px-4 text-sm">
-          <span>{profileDraft.base.name} · {profileDraft.message} 已暂存本次修改。{profileDrafts.length>1 && `共 ${profileDrafts.length} 项待处理。`}</span>
-          <button type="button" className="min-h-11 text-brand" disabled={pendingProfiles>0} onClick={retryProfile}>重试保存</button>
-          <button type="button" className="min-h-11" disabled={pendingProfiles>0} onClick={()=>setProfileDrafts(drafts=>drafts.slice(1))}>放弃修改</button>
+        <div role="alert" className="app-notice mx-auto mt-2.5 w-full max-w-[1500px]">
+          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#e7b56a] bg-[#fff4de] px-3.5 py-2 text-sm text-[#6b2c00]">
+            <span>{profileDraft.base.name} · {profileDraft.message} 已暂存本次修改。{profileDrafts.length>1 && `共 ${profileDrafts.length} 项待处理。`}</span>
+            <button type="button" className="min-h-11 font-semibold text-brand" disabled={pendingProfiles>0} onClick={retryProfile}>重试保存</button>
+            <button type="button" className="min-h-11 font-medium text-[#6b2c00]" disabled={pendingProfiles>0} onClick={()=>setProfileDrafts(drafts=>drafts.slice(1))}>放弃修改</button>
+          </div>
         </div>
       )}
       {(errorBanner || engineWarning) && (
-        <div className="mx-auto mt-2.5 w-full max-w-[1600px] px-3 sm:px-5">
-          <div className="flex items-start justify-between gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
-            <div className="flex items-start gap-2">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span role="alert" className="break-words">{errorBanner || engineWarning}</span>
+        <div className="app-notice mx-auto mt-2.5 w-full max-w-[1500px]">
+          <div className="flex items-start justify-between gap-2 rounded-2xl border border-[#e7b56a] bg-[#fff4de] px-3.5 py-2 text-xs text-[#6b2c00]">
+            <div className="flex items-start gap-2 py-2">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#b45309]" />
+              <span role="alert" className="break-words leading-relaxed">{errorBanner || engineWarning}</span>
             </div>
             <button
               type="button"
@@ -785,9 +905,9 @@ export const App: React.FC = () => {
                 setErrorBanner(null);
                 setEngineWarning(null);
               }}
-              className="cursor-pointer rounded p-0.5 hover:bg-white/10"
+              className="flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#6b2c00] hover:bg-[#f7e3bd]"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -821,7 +941,7 @@ export const App: React.FC = () => {
       )}
 
       {/* 主内容区 */}
-      <main className="app-main flex-1" data-page={tab}>
+      <main id="main-content" tabIndex={-1} className="app-main flex-1" data-page={tab}>
         {tab === 'practice' && (
           <PracticeControls snapshot={practice} onSnapshot={setPractice} settings={settings} onCeiling={setCeiling}
             gate={captureGate(activeProfile.noiseFloorDb, settings.noiseGateOffsetDb)}
@@ -879,6 +999,7 @@ export const App: React.FC = () => {
             inputBusy={starting || isRecording}
             recordings={recordings}
             storage={storage}
+            storageError={storageError}
             onBackup={backup}
             onRestore={restore}
             fileResult={fileTask ? fileTask + '…' : fileResult}

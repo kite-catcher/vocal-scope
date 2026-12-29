@@ -26,6 +26,13 @@ const assert = require('node:assert/strict');
         track.getSettings=()=>({sampleRate:window.testRate??16000,noiseSuppression:false,echoCancellation:true,latency:.015});
         return stream;
       };
+      const NativeCtx = window.AudioContext;
+      window.AudioContext = class extends NativeCtx {
+        constructor(...args) {
+          super(...args);
+          window.testAudioCtx = this;
+        }
+      };
       window.tokens=0;
       Object.defineProperty(navigator,'wakeLock',{value:{request:async type=>{
         if (type!=='screen') throw Error('Unexpected lock');
@@ -105,6 +112,36 @@ const assert = require('node:assert/strict');
     assert.equal(await disclosure.getAttribute('aria-expanded'),'false');
     await button('停止检测').click();
     await page.waitForFunction(()=>window.tokens===0);
+
+    // 模拟 iOS AudioContext interrupted（来电/系统中断）：停录并保存已录部分，返回后不悄悄续录且可重新开启。
+    await button('录制当前练唱').click();
+    await button('停止并保存录音').getByText('00:01').waitFor();
+    await page.evaluate(()=>{
+      Object.defineProperty(window.testAudioCtx,'state',{value:'interrupted',configurable:true});
+      window.testAudioCtx.dispatchEvent(new Event('statechange'));
+    });
+    await page.getByText(/音频会话已被系统中断/).waitFor();
+    await page.getByText(/已保存：练唱录音/).waitFor();
+    await button('开始检测').waitFor();
+    assert.equal(await page.evaluate(()=>window.tokens),0);
+
+    // 模拟清唱录制时切入后台/锁屏（visibilitychange hidden）：自动停录并保存，返回后仍可正常再录。
+    await button('录制当前练唱').click();
+    await button('停止并保存录音').getByText('00:01').waitFor();
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{value:true,configurable:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.getByText(/页面已切入后台或锁屏/).waitFor();
+    await page.getByText(/已保存：练唱录音/).waitFor();
+    await button('开始检测').waitFor();
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{value:false,configurable:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    // 返回前台不悄悄续录
+    await button('开始检测').waitFor();
+
     // 与 smoke-web 一致。逐个核验 Chromium 暂停的本地预取，必须续传到同一份原声末尾。
     for (const request of failed) {
       assert.equal(request.resourceType(),'media');

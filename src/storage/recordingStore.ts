@@ -492,13 +492,15 @@ export const restoreRecordingBackup = serialized(async (file: Blob) => {
   });
 });
 
-export async function exportRecordingBackup(): Promise<boolean> {
+export type ExportOutcome = 'saved' | 'requested' | 'canceled';
+
+export async function exportRecordingBackup(): Promise<ExportOutcome> {
   const backup = await createRecordingBackup();
   const date = new Date().toISOString().slice(0, 10);
   return exportBlob(backup, `VocalKite-${date}.vsbackup`, 'application/octet-stream');
 }
 
-export async function exportRecordingCsv(input: RecordingMeta | RecordingDetail): Promise<void> {
+export async function exportRecordingCsv(input: RecordingMeta | RecordingDetail): Promise<ExportOutcome> {
   const rec = 'frames' in input ? input : await loadRecording(input.id);
   const header = [
     'time_sec',
@@ -545,7 +547,7 @@ export async function exportRecordingCsv(input: RecordingMeta | RecordingDetail)
   // 加 UTF-8 BOM 方便 Excel 直接打开不乱码
   const csv = '\uFEFF' + [header, ...rows].join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  await exportBlob(blob, `${sanitizeFilename(rec.title)}.csv`, 'text/csv');
+  return exportBlob(blob, `${sanitizeFilename(rec.title)}.csv`, 'text/csv');
 }
 
 type ExportMime = 'audio/wav' | 'text/csv' | 'application/octet-stream';
@@ -557,25 +559,25 @@ interface WavWriter {
 const writer = registerPlugin<WavWriter>('WavWriter');
 
 // Android WebView 不接管 blob: 下载。由系统文件选择器授权单个目标，分块写入。
-export async function exportRecordingWav(rec: RecordingMeta | RecordingDetail): Promise<void> {
+export async function exportRecordingWav(rec: RecordingMeta | RecordingDetail): Promise<ExportOutcome> {
   const blob = ('audioBlob' in rec ? rec.audioBlob : undefined) ?? (rec.audioId ? await loadAudio(rec.audioId) : undefined);
   if (!blob) throw new Error('该录音没有可导出的原声');
-  await exportBlob(blob, `${sanitizeFilename(rec.title)}.wav`, 'audio/wav');
+  return exportBlob(blob, `${sanitizeFilename(rec.title)}.wav`, 'audio/wav');
 }
 
 let choosingOrWriting = false;
 
-async function exportBlob(blob: Blob, filename: string, mimeType: ExportMime): Promise<boolean> {
+async function exportBlob(blob: Blob, filename: string, mimeType: ExportMime): Promise<ExportOutcome> {
   if (Capacitor.getPlatform() !== 'android') {
     triggerDownload(blob, filename);
-    return true;
+    return 'requested';
   }
   if (choosingOrWriting) throw new Error('请先完成当前导出');
   choosingOrWriting = true;
   try {
-    if ((await writer.choose({ filename, mimeType })).canceled) return false;
+    if ((await writer.choose({ filename, mimeType })).canceled) return 'canceled';
     await writeChunks(blob);
-    return true;
+    return 'saved';
   } finally {
     choosingOrWriting = false;
   }
@@ -609,7 +611,10 @@ function triggerDownload(blob: Blob, filename: string): void {
   a.href = url;
   a.download = filename;
   document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  try {
+    a.click();
+  } finally {
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 15000);
+  }
 }

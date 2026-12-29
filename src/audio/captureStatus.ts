@@ -1,5 +1,6 @@
 export interface CaptureStatus {
   state: 'live' | 'muted' | 'interrupted' | 'ended';
+  contextState?: string;
   rate?: number;
   contextRate: number;
   channels?: number;
@@ -20,6 +21,7 @@ export function watchCapture(track:Track, context:Context, notify:(value:Capture
     notify({
       state: track.readyState==='ended' || context.state==='closed' ? 'ended'
         : track.muted ? 'muted' : context.state==='running' ? 'live' : 'interrupted',
+      contextState: context.state,
       rate:s.sampleRate, contextRate:context.sampleRate, channels:s.channelCount,
       echo:s.echoCancellation, noise:s.noiseSuppression, gain:s.autoGainControl,
       latencyMs:typeof latency==='number' && Number.isFinite(latency) && latency>=0 ? Math.round(latency*1000) : undefined,

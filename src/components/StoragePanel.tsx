@@ -1,9 +1,11 @@
 import { useRef } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { Download, HardDrive, RotateCcw } from 'lucide-react';
 import type { RecordingStorage } from '../storage/recordingStore';
 
 export interface StoragePanelProps {
   storage?: RecordingStorage;
+  storageError?: string | null;
   backupBlocked: boolean;
   fileResult: string;
   onBackup: () => Promise<void>;
@@ -18,11 +20,12 @@ function formatSize(bytes: number) {
 
 const action = 'inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#e7f1ff] px-4 text-xs font-semibold text-[#0058c4] hover:bg-[#d8e8ff] disabled:opacity-50 sm:flex-none';
 
-export function StoragePanel({ storage, backupBlocked, fileResult, onBackup, onRestore }: StoragePanelProps) {
+export function StoragePanel({ storage, storageError, backupBlocked, fileResult, onBackup, onRestore }: StoragePanelProps) {
   const picker = useRef<HTMLInputElement>(null);
   const total = storage && storage.audioBytes + storage.frameBytes;
   const free = storage?.quota !== undefined && storage.usage !== undefined
     ? Math.max(0, storage.quota - storage.usage) : undefined;
+  const isNative = Capacitor.isNativePlatform();
   return (
     <section aria-label="本机存储" className="rounded-2xl border border-border bg-card p-4 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
@@ -64,11 +67,23 @@ export function StoragePanel({ storage, backupBlocked, fileResult, onBackup, onR
           }} />
         </div>
       </div>
-      <p className="mt-3 text-xs leading-relaxed text-muted">.vsbackup 包含原声、曲线、备注与分析时的校准信息，未加密。恢复时会跳过已有记录。</p>
+      <p className="mt-3 text-xs leading-relaxed text-muted">
+        .vsbackup 包含原声、曲线、备注与分析时的校准信息，不含当前伴奏、全局偏好或独立校准档案，且未加密。恢复时只添加缺失记录。
+      </p>
+      {!isNative && (
+        <p className="mt-1.5 text-xs leading-relaxed text-muted">
+          浏览器与主屏幕入口的数据相互独立。iPhone 建议先从 Safari「添加到主屏幕」再录音；跨入口迁移请先导出 .vsbackup 并核对恢复后再清理原件。
+        </p>
+      )}
+      {storageError && (
+        <p role="alert" className="mt-2 rounded-xl border border-[#e7b56a] bg-[#fff4de] px-3 py-2 text-xs text-[#7c3400]">
+          本机存储暂不可用（可能处于隐私浏览或存储受限）。请保留当前页面，优先导出临时 WAV 或稍后重试，切勿通过清除网站数据排障。
+        </p>
+      )}
       {storage?.lowSpace && <p role="alert" className="mt-2 rounded-xl bg-[#fff5e3] px-3 py-2 text-xs text-[#854100]">
         可用空间不足，录音可能无法保存。请先导出备份，确认文件已保存后再清理旧录音。
       </p>}
-      {fileResult && <p role="status" className="mt-2 text-sm font-medium text-[#0058c4]">{fileResult}</p>}
+      {fileResult && <p role="status" aria-live="polite" className="mt-2 text-sm font-medium text-[#0058c4]">{fileResult}</p>}
     </section>
   );
 }
