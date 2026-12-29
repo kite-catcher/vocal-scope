@@ -4,11 +4,12 @@
 
 ## 1. 进度与下一步
 
-**继续开发请使用 `feature/v1.6-product`。** 当前已在 [alpha.7 基线 9f4a74e](https://github.com/kite-catcher/vocal-scope/commit/9f4a74e92d1d17cf9833d23922dc99d1552724c4) 之上完成三项 `alpha.8` 核心提交（尚未升级版本号或发版）：跨页校准并发修复（`5aca36d`）、P0 WebKit 备份恢复修复（`6c37d1b`）与 P1 iPhone PWA 补齐（`16be43a`）。详见 [iPhone PWA 开发与验收计划](docs/superpowers/plans/2026-12-29-alpha8-apple-pwa.md) 和 [alpha.7 测试报告](VocalKite-v1.6.0-alpha.7-测试报告.md)。旧的默认分支属于另一条历史。
+**继续开发请使用 `feature/v1.6-product`。** 当前已在 [alpha.7 基线 9f4a74e](https://github.com/kite-catcher/vocal-scope/commit/9f4a74e92d1d17cf9833d23922dc99d1552724c4) 之上完成四项 `alpha.8` 核心提交（尚未升级版本号或发版）：跨页校准并发修复（`5aca36d`）、P0 WebKit 备份恢复修复（`6c37d1b`）、P1 iPhone PWA 补齐（`16be43a`）与手机端音高画布高度及可视音域优化（`c8b6434`）。详见 [iPhone PWA 开发与验收计划](docs/superpowers/plans/2026-12-29-alpha8-apple-pwa.md) 和 [alpha.7 测试报告](VocalKite-v1.6.0-alpha.7-测试报告.md)。旧的默认分支属于另一条历史。
 
 - **跨页校准（`5aca36d`）**：`profileStore.ts` 在 `vocalscope-profile-lock` 的 `writer` 表记录 SHA-256 摘要校验，`App.tsx` 按声部与控件保留失败草稿，修复双页并发覆盖、连续拖动重绘误判冲突及事务失败重试。原键名与备份格式不变。
 - **WebKit 备份恢复 P0（`6c37d1b`）**：`recordingBackup.ts` 按 4 MiB 块用独立字节重建每条 `frames`/`audio` Blob 并在消费后逐块释放 `detached` 缓冲，解决 WebKit 重开读回整份备份载荷问题，拒绝 0 字节空原声块并补齐多原声、共享原声、跨 4 MiB、截断、同 ID 不同音频与写入中止单测。
 - **iPhone PWA P1（`16be43a`）**：`recordingStore.ts` 区分导出结果 `saved`/`requested`/`canceled`，Web 端提示「已请求下载……请到「文件」确认保存」并明示浏览器与主屏幕入口数据独立；`audioEngine.ts` 细分不安全页面/接口不可用/拒权/设备占用提示；`captureStatus.ts` 与 `App.tsx` 补齐 `suspended`/`interrupted` 与切后台/锁屏停录保存保护（返回不悄悄续录）；补齐横屏左右安全区、大字体、浅色提示高对比度及离线未缓存/更新阻塞提示。
+- **手机端音高曲线可视范围优化（`c8b6434`）**：`pianoKeys.ts` 调整小屏默认半音密度（14.5 → 11.2 px）默认一眼覆盖约 2.3–3+ 个八度；`PitchRollCanvas.tsx` 新增工具栏一键「大画布 / 还原」展开切换（`data-expanded`）、放宽小屏「音高-」上限至至少 36 半音并支持双指纵向捏合缩放音高；`glass.css` / `index.css` / `MonitorView.tsx` / `ArchiveView.tsx` 收回手机首屏非画布留白并移除专业模式折叠态 `calc(100dvh - 651px)` 挤压（实测 `390×844` 简洁 344 px、大画布 619 px、专业 473 px；`412×915` 简洁 415 px、大画布 690 px、专业 512 px，零底栏遮挡）。
 
 下一步待真机验证：1）部署仅含 `dist/` 的独立 HTTPS 测试源，在真实 iPhone 完成 Safari 与主屏幕双入口实测（录音、锁屏/通话/断耳机中断、文件落盘、跨入口恢复重开、安全区与 VoiceOver）；2）在 Android 真机核对同签名覆盖升级与有线/USB/蓝牙耳机路由及延迟；3）真机反馈闭环后再评估重解析继承混合试听入口、升级版本号并正式收口 `alpha.8`。未实施三轨联调、外放消除、分句重唱或进步排名。不启动 R4，不追查 R3 的 20 次改判，不增加手写声区阈值。个人核听和同音真假声录制均不作为开发前置条件。
 
@@ -146,7 +147,7 @@ alpha.5 通过 33 个 Vitest 文件的 205 项测试、13 项 Python 测试、�
 
 alpha.6 通过 38 个 Vitest 文件的 228 项测试、13 项 Python 测试、交接包 18 项评分与 4 项浏览器严格检查，五组 Edge 冒烟（含新增耳机伴奏与 3 分钟 0 ms 渲染同步测量）及存储压力测试通过。Android 15 独立模拟器验证旧档备份往返、选曲三拍起录保存及混合试听。真机耳机硬件延迟、蓝牙路由与正式签名未验证。伴奏冒烟默认用合成音，可将 `VS_KIT` 指向交接包复测 A1。若 `VS_MEDIA_DIR` 指向含真实编码的 `test.mp3` 和 `test.m4a` 的临时目录，还会验证两种格式的播放。测试只读取合成输入，不使用个人音频。应用支持的格式由当前浏览器或 WebView 决定。
 
-alpha.8 当前阶段（`16be43a`，版本号仍停在 `1.6.0-alpha.7` 未发版）通过 38 个 Vitest 文件的 263 项测试、13 项 Python 测试、生产构建（16 项预缓存与单份 WASM 校验）、`smoke-apple-pwa.cjs`（Edge 159 与 Windows WebKit 27.2 均通过）、`smoke-profile.cjs` 及原有五组 Edge 冒烟（`capture` 含 `interrupted` 与后台停录保护、`web`、`review`、`backing`、`storage`）。真实 iPhone（Safari 与主屏幕双入口、真实麦克风、锁屏/通话/断耳机中断、系统「文件」落盘、灵动岛安全区与 VoiceOver）及 Android 真机耳机延迟均尚未实测。
+alpha.8 当前阶段（`c8b6434`，版本号仍停在 `1.6.0-alpha.7` 未发版）在最终提交上通过 38 个 Vitest 文件的 263 项测试、生产构建（16 项预缓存与单份 WASM 校验）、`smoke-apple-pwa.cjs`（Edge 159 与 Windows WebKit 27.2 均通过）、`smoke-web.cjs`、`smoke-review.cjs` 及手机 5 种视口画布高度与「大画布」展开实测；并在 `16be43a` 上通过 13 项 Python 测试与 `smoke-capture`（含 `interrupted` 与后台停录保护）、`smoke-backing`、`smoke-profile`、`smoke-storage` 回归。真实 iPhone（Safari 与主屏幕双入口、真实麦克风、锁屏/通话/断耳机中断、系统「文件」落盘、灵动岛安全区与 VoiceOver）及 Android 真机耳机延迟均尚未实测。
 
 ## 6. 发布与隐私
 
@@ -159,5 +160,5 @@ Step 0 核对时仓库为私有，远端默认分支 `feature/v1.6.0-alpha` 保�
 - `scripts/evaluation/runner.ts` 将真实 Worker 接入本地串行评测，SwiftF0 初始化失败就停止。`acoustic_study.py` 在外侧处理样本、卷积和合成干扰，`acousticStudy.ts` 只接收 PCM、预设和实验控制，不接收标签、歌手或测点。`simulation.ts` 是从旧基准移出的相同反射和低通函数。`summarize_acoustics.py` 负责计分。`review-acoustics.ts` 为单文件入口。
 - `scripts/evaluation/acousticCandidates.ts` 保留上轮候选逻辑。`reviewRoom` 复核 14 至 32 帧稳定发声段的假声票，检查高频谐波相对两侧间隙的突出度，改票置信最多 0.65。`gainForWeakFile` 对整段弱输入最多增加 24 dB，只改内存副本。`recoverWeak` 检查连续性、音高变化和谐波形状，只补原来未发声的帧。算法没有使用个人校准引用，返回简化统计对象，不能直接写入应用 PitchFrame。
 - `src/storage/recordingStore.ts` 和 `recordingBackup.ts` 保持 IndexedDB v2 的 meta、frames、audio 三表，先以严格持久性保存原声，失败保留临时原声和防关页保护。保留 Web Locks 互斥、串行队列、4 MiB 分块备份和只恢复缺失 ID。不要破坏 Android SAF 的 InvalidBlob 修复或覆盖 BridgeWebChromeClient。原生导出改 `scripts/WavWriterPlugin.java` 模板。Android 注销 PWA SW。
-- `src/components` 保留浅色界面、高对比琴键、只读复盘曲线、稳定 ResizeObserver。专业模式采音诊断在不高于 16 kHz 时提示。不要借算法试验改界面、误删用户校准或修改存档。
+- `src/components` 保留浅色界面、高对比琴键、只读复盘曲线、稳定 ResizeObserver。专业模式采音诊断在不高于 16 kHz 时提示。手机端改动顶栏/提示横幅或 `.roll-shell` / `.roll-stage` 样式时，须保持非存档页不常驻导出结果横幅、展开态（`data-expanded="true"`）使用 `display: block` 与 `flex: none` 避免被默认 `flex: 1` 压回首屏高度，并回归 `smoke-web.cjs` 核对底栏不覆盖画布。不要借算法试验改界面、误删用户校准或修改存档。
 - 项目复用 React 19、TypeScript 5.9、Vite 7、Capacitor 7、ONNX Runtime Web 和 vite-node。精确安装版本查 `package-lock.json`。沿用项目许可限制，新增运行时依赖先核对 MIT、Apache-2.0 或 ISC 兼容性。构建必须通过 `scripts/check-wasm.mjs` 的单份 WASM 与预缓存检查。
