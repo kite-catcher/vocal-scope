@@ -1,14 +1,16 @@
 # 声鸢 VocalKite 开发交接
 
-2026-12-29 · R3 离线研究已冻结 · v1.6.0-alpha.7 Android 测试候选版
+2026-12-29 · R3 离线研究已冻结 · v1.6.0-alpha.8 开发中（基线 alpha.7 `9f4a74e`）
 
 ## 1. 进度与下一步
 
-**继续开发请使用 `feature/v1.6-product`。** 本次版本以 [alpha.6 基线 433f375](https://github.com/kite-catcher/vocal-scope/commit/433f3759a698774f0a8aa0dd478d13043f95f85e) 为父提交。另一台开发机先保护本机未提交的工作，核对分支及提交历史，再快进到产品分支最新提交。若工作树已有 alpha.7，直接验证版本和差异，不再应用早期的 UI 补丁或整包覆盖。旧的默认分支属于另一条历史。
+**继续开发请使用 `feature/v1.6-product`。** 当前已在 [alpha.7 基线 9f4a74e](https://github.com/kite-catcher/vocal-scope/commit/9f4a74e92d1d17cf9833d23922dc99d1552724c4) 之上完成三项 `alpha.8` 核心提交（尚未升级版本号或发版）：跨页校准并发修复（`5aca36d`）、P0 WebKit 备份恢复修复（`6c37d1b`）与 P1 iPhone PWA 补齐（`16be43a`）。详见 [iPhone PWA 开发与验收计划](docs/superpowers/plans/2026-12-29-alpha8-apple-pwa.md) 和 [alpha.7 测试报告](VocalKite-v1.6.0-alpha.7-测试报告.md)。旧的默认分支属于另一条历史。
 
-[alpha.7 测试报告](VocalKite-v1.6.0-alpha.7-测试报告.md) 记录了液态玻璃界面、录音编号与原声保护、跨页校准、漏音检查隔离、换曲提示和错位评分的实现与验证。保留 `com.vocalscope.app`、旧数据键、备份格式和原签名流程。新建原声和重解析另存须走 `createRecording`，只更新曲线须走 `updateAnalysis`。校准修改使用 `saveProfile`，等待实际写入结果。
+- **跨页校准（`5aca36d`）**：`profileStore.ts` 在 `vocalscope-profile-lock` 的 `writer` 表记录 SHA-256 摘要校验，`App.tsx` 按声部与控件保留失败草稿，修复双页并发覆盖、连续拖动重绘误判冲突及事务失败重试。原键名与备份格式不变。
+- **WebKit 备份恢复 P0（`6c37d1b`）**：`recordingBackup.ts` 按 4 MiB 块用独立字节重建每条 `frames`/`audio` Blob 并在消费后逐块释放 `detached` 缓冲，解决 WebKit 重开读回整份备份载荷问题，拒绝 0 字节空原声块并补齐多原声、共享原声、跨 4 MiB、截断、同 ID 不同音频与写入中止单测。
+- **iPhone PWA P1（`16be43a`）**：`recordingStore.ts` 区分导出结果 `saved`/`requested`/`canceled`，Web 端提示「已请求下载……请到「文件」确认保存」并明示浏览器与主屏幕入口数据独立；`audioEngine.ts` 细分不安全页面/接口不可用/拒权/设备占用提示；`captureStatus.ts` 与 `App.tsx` 补齐 `suspended`/`interrupted` 与切后台/锁屏停录保存保护（返回不悄悄续录）；补齐横屏左右安全区、大字体、浅色提示高对比度及离线未缓存/更新阻塞提示。
 
-下一步核对 GitHub Actions 运行及其调试包，确认安装签名、真实耳机路由与固定延迟。覆盖安装前先备份。签名不一致时请用原开发机的签名重新构建，避免卸载或清除数据。重解析另存目前共用原声，但没有继承原录音的伴奏混合试听入口。未实施三轨联调、外放消除、分句重唱或进步排名。不启动 R4，不追查 R3 的 20 次改判，不增加手写声区阈值。个人核听和同音真假声录制均不作为开发前置条件。
+下一步待真机验证：1）部署仅含 `dist/` 的独立 HTTPS 测试源，在真实 iPhone 完成 Safari 与主屏幕双入口实测（录音、锁屏/通话/断耳机中断、文件落盘、跨入口恢复重开、安全区与 VoiceOver）；2）在 Android 真机核对同签名覆盖升级与有线/USB/蓝牙耳机路由及延迟；3）真机反馈闭环后再评估重解析继承混合试听入口、升级版本号并正式收口 `alpha.8`。未实施三轨联调、外放消除、分句重唱或进步排名。不启动 R4，不追查 R3 的 20 次改判，不增加手写声区阈值。个人核听和同音真假声录制均不作为开发前置条件。
 
 - `BackingPlayer` 用独立的 HTMLAudioElement 播放本机对象 URL。`BackingSession` 管理三拍倒数、采样确认、取消与保存，并用录音 ID 在内存关联起录锚点。更换或移除伴奏即清除关联。不要把伴奏传入实时分析、markGuide 或音频存储。
 - `App.tsx` 统一处理切页、中断和录音入口。新启麦克风可以取消，取消后释放迟到的音轨。复盘混合由 `MixControls` 和 `followTake` 以人声为主时钟，正偏移延后伴奏。切换设备或启动录制先停两条试听轨，再恢复独听音量。复盘独听、混合与参考试听都需测试。
@@ -130,6 +132,10 @@ node.exe scripts/smoke-review.cjs 5189
 if ($LASTEXITCODE) { throw '复盘对照失败' }
 node.exe scripts/smoke-backing.cjs 5189
 if ($LASTEXITCODE) { throw '耳机伴奏失败' }
+node.exe scripts/smoke-profile.cjs 20
+if ($LASTEXITCODE) { throw '跨页校准失败' }
+node.exe scripts/smoke-apple-pwa.cjs
+if ($LASTEXITCODE) { throw '桌面 PWA 预检失败' }
 node.exe scripts/smoke-storage.cjs --stress
 if ($LASTEXITCODE) { throw '存储失败' }
 ```
@@ -139,6 +145,8 @@ alpha.4 本地验证通过 31 个 Vitest 文件的 181 项测试、13 项 Python
 alpha.5 通过 33 个 Vitest 文件的 205 项测试、13 项 Python 测试、交接包 18 项评分与 4 项浏览器严格检查，原有四组 Edge 冒烟及存储压力测试通过。Android 15 独立模拟器从 alpha.4 覆盖升级并复核导出。真机、真人和正式签名未验证。复测时保留原版构建和合成备份，复盘冒烟额外包含两轨循环，预计耗时超过普通单测。
 
 alpha.6 通过 38 个 Vitest 文件的 228 项测试、13 项 Python 测试、交接包 18 项评分与 4 项浏览器严格检查，五组 Edge 冒烟（含新增耳机伴奏与 3 分钟 0 ms 渲染同步测量）及存储压力测试通过。Android 15 独立模拟器验证旧档备份往返、选曲三拍起录保存及混合试听。真机耳机硬件延迟、蓝牙路由与正式签名未验证。伴奏冒烟默认用合成音，可将 `VS_KIT` 指向交接包复测 A1。若 `VS_MEDIA_DIR` 指向含真实编码的 `test.mp3` 和 `test.m4a` 的临时目录，还会验证两种格式的播放。测试只读取合成输入，不使用个人音频。应用支持的格式由当前浏览器或 WebView 决定。
+
+alpha.8 当前阶段（`16be43a`，版本号仍停在 `1.6.0-alpha.7` 未发版）通过 38 个 Vitest 文件的 263 项测试、13 项 Python 测试、生产构建（16 项预缓存与单份 WASM 校验）、`smoke-apple-pwa.cjs`（Edge 159 与 Windows WebKit 27.2 均通过）、`smoke-profile.cjs` 及原有五组 Edge 冒烟（`capture` 含 `interrupted` 与后台停录保护、`web`、`review`、`backing`、`storage`）。真实 iPhone（Safari 与主屏幕双入口、真实麦克风、锁屏/通话/断耳机中断、系统「文件」落盘、灵动岛安全区与 VoiceOver）及 Android 真机耳机延迟均尚未实测。
 
 ## 6. 发布与隐私
 
