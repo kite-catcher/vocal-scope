@@ -141,7 +141,7 @@ export function ReferencePanel({
   const summary = reference && (shift ? signed(shift)+' 半音' : '原调') + ' · ' + signed(offset,2) + 's';
 
   return (
-    <section ref={panel} aria-label="参考旋律对照" className="min-w-0 scroll-mt-20 rounded-2xl border border-border bg-card px-3">
+    <section ref={panel} aria-label="参考旋律对照" className="min-w-0 rounded-2xl border border-border bg-card px-3">
       <div className="flex min-w-0 items-center gap-1">
         <button type="button" aria-expanded={open} aria-controls="reference-options"
           className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-xs font-semibold"

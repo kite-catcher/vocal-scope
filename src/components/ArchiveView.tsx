@@ -1,3 +1,4 @@
+import type { SaveProfile } from '../storage/profileStore';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Upload,
@@ -32,7 +33,7 @@ import {
   analyzeRecordingReport,
   deleteRecording, loadAudio, loadRecording, updateRecordingNote,
   type RecordingMeta, type RecordingDetail,
-  saveRecording, updateAnalysis,
+  createRecording, newRecordingId, updateAnalysis,
   summarizeFrames,
 } from '../storage/recordingStore';
 import { PitchRollCanvas } from './PitchRollCanvas';
@@ -55,7 +56,7 @@ interface ArchiveViewProps extends StoragePanelProps {
   onRefresh: () => Promise<void>;
   profiles: CalibrationProfile[];
   profile: CalibrationProfile;
-  onUpdateProfile: (profile: CalibrationProfile) => boolean;
+  onUpdateProfile: SaveProfile;
   settings: UserSettings;
   onError: (msg: string) => void;
   initialOpenId?: string | null;
@@ -91,6 +92,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
   // 复盘微调重算（5ms 实时生效）
   const [tuneProfileId, setTuneProfileId] = useState<string>(profile.id);
   const [tuneBiasPct, setTuneBiasPct] = useState<number>(Math.round((profile.registerBias ?? 0) * 100));
+  const tuneBase = useRef<CalibrationProfile | undefined>(undefined);
   const [tuneDirty, setTuneDirty] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [showAcoustics, setShowAcoustics] = useState(true);
@@ -348,7 +350,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
       );
       const summary = summarizeFrames(res.frames);
       const rec: PracticeRecording = {
-        id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: newRecordingId('rec'),
         analysis: { originalGateDb: res.gateDb, enhanced: false, profile, a4Hz: settings.a4Hz, confidenceThreshold: settings.confidenceThreshold },
         title: file.name.replace(/\.[^.]+$/, '') || '导入音频分析',
         note: `离线 ${res.engine === 'swiftf0' ? 'SwiftF0 AI' : 'YIN'} 分析 · ${res.sampleRate} Hz`,
@@ -359,9 +361,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         frames: res.frames,
         audioBlob: res.audioBlob,
       };
-      await saveRecording(rec);
+      const saved = await createRecording(rec);
       await onRefresh();
-      if (request === generation.current) await openRecording(rec.id);
+      if (request === generation.current) await openRecording(saved.id);
     } catch (err) {
       onError(`音频文件分析失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -391,7 +393,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
       const updated: RecordingDetail = {
         ...activeRec,
         audioBlob: undefined,
-        id: `review-${Date.now()}`,
+        id: newRecordingId('review'),
         createdAt: Date.now(),
         title: activeRec.title.replace(/ · (弱声增强|重解析)$/, '') + (enhance ? ' · 弱声增强' : ' · 重解析'),
         analysis: { ...analysis, recoveredFrames: res.recoveredFrames },
@@ -399,9 +401,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         durationSec: res.durationSec,
         frames: res.frames,
       };
-      await saveRecording(updated);
+      const saved = await createRecording(updated);
       await onRefresh();
-      if (request === generation.current) await openRecording(updated.id);
+      if (request === generation.current) await openRecording(saved.id);
     } catch (err) {
       onError(`重解析失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -429,15 +431,18 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
       onError('微调保存失败，当前档案未更改。' + String(err));
       return;
     }
-    const profileSaved = onUpdateProfile(nextProfile);
+    const base = tuneBase.current ?? profiles.find(p=>p.id===nextProfile.id);
+    const profileSaved = base && await onUpdateProfile({
+      ...base, registerBias:nextProfile.registerBias, updatedAt:nextProfile.updatedAt,
+    }, 'registerBias', base);
     await onRefresh();
     if (request !== generation.current) return;
     setActiveRec({ ...updatedRec, ...saved });
-    setTuneDirty(false);
     if (!profileSaved) {
-      onError('此录音的微调已保存，个人档案写入失败。请检查存储空间后重试。');
+      onError('此录音的微调已保存，个人档案写入失败。请核对当前档案后重试。');
       return;
     }
+    setTuneDirty(false);
     setSavedNotice(true);
     window.setTimeout(() => setSavedNotice(false), 2500);
   };
@@ -841,6 +846,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   const id = e.target.value;
                   setTuneProfileId(id);
                   const found = profiles.find((p) => p.id === id);
+                  tuneBase.current = found;
                   if (found) setTuneBiasPct(Math.round((found.registerBias ?? 0) * 100));
                   setTuneDirty(true);
                 }}
@@ -867,6 +873,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 step={1}
                 value={tuneBiasPct}
                 onChange={(e) => {
+                  if (!tuneDirty) tuneBase.current = profiles.find(p=>p.id===tuneProfileId) ?? profile;
                   setTuneBiasPct(Number(e.target.value));
                   setTuneDirty(true);
                 }}

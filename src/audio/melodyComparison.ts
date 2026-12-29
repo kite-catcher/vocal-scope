@@ -216,12 +216,21 @@ export function compareMelodies(take:Track, reference:Track): Match {
   const local=timePath(a,b,fit);
   const warped=differences(take,reference,local);
   const starts=onsets(take), targets=onsets(reference);
-  const supported=starts.length>0 && targets.length>0 &&
-    onsetError(starts,targets,local)+hop < onsetError(starts,targets,linear);
+  const linearError=onsetError(starts,targets,linear);
+  const localError=onsetError(starts,targets,local);
+  const supported=starts.length>0 && targets.length>0 && localError+hop < linearError;
+  // 首尾给出的速度和起唱时间不依赖音高。多数停顿都支持它时，
+  // 粗平移和局部规整都不能为了抬高音准命中率而挪动整句。
+  const ratio=(a[a.length-1].timeSec-a[0].timeSec)/(b[b.length-1].timeSec-b[0].timeSec);
+  const edges=linearTime(b,a[0].timeSec,ratio);
+  if (targets.length>=3 && starts.length>=3 && ratio>=.8 && ratio<=1.25) {
+    const edgeError=onsetError(starts,targets,edges);
+    const chosenError=supported ? localError : linearError;
+    if (edgeError<=targets.length*hop*2 && chosenError-edgeError>targets.length*hop*5) {
+      return {ok:false, reason:'音高匹配与多处停顿的时间不一致，无法可靠对齐。请手动核对起唱位置。'};
+    }
+  }
   if (!supported) {
-    // 入口、出口独立于音高投票。避免粗匹配直接从每个音的后半段开始。
-    const ratio=(a[a.length-1].timeSec-a[0].timeSec)/(b[b.length-1].timeSec-b[0].timeSec);
-    const edges=linearTime(b,a[0].timeSec,ratio);
     if (competingShifts(base.values) || (ratio>=.8 && ratio<=1.25 &&
         competingShifts(differences(take,reference,edges).values))) {
       return {ok:false, reason:'存在多个相近的调差候选，请手动核对旋律。'};

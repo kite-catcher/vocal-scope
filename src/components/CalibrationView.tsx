@@ -1,3 +1,4 @@
+import type { ProfileControl, SaveProfile } from '../storage/profileStore';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
@@ -28,7 +29,7 @@ interface CalibrationViewProps {
   profiles: CalibrationProfile[];
   activeProfile: CalibrationProfile;
   onSelectProfile: (id: string) => void;
-  onSaveProfile: (profile: CalibrationProfile) => boolean;
+  onSaveProfile: SaveProfile;
   isListening: boolean;
   onEnsureMic: () => Promise<boolean>;
   framesRef: React.RefObject<PitchFrame[]>;
@@ -106,31 +107,38 @@ export const CalibrationView: React.FC<CalibrationViewProps> = ({
     setPhaseProgress(0);
   };
 
-  const saveCalibration = (next: CalibrationProfile) => {
-    if (!onSaveProfile(next)) {
+  const saveCalibration = async (next: CalibrationProfile, base=activeProfile, reset=false) => {
+    setPending(true);
+    const saved = await onSaveProfile(next, reset ? 'reset' : undefined, base);
+    setPending(false);
+    if (!saved) {
       setFinishedBanner(false);
-      setWarnings(['保存失败，请检查存储空间后重试。']);
+      setWarnings(['保存失败，请核对档案和可用空间后重试。']);
       return false;
     }
     setDeletion(null);
     return true;
   };
 
-  const removeTarget = () => {
+  const saveSlider = async (next:CalibrationProfile, control:ProfileControl) => {
+    if (await onSaveProfile(next,control,activeProfile)) setDeletion(null);
+  };
+
+  const removeTarget = async () => {
     const after = removeCalibrationTarget(activeProfile, target);
-    if (after === activeProfile || !saveCalibration(after)) return;
+    if (after === activeProfile || !await saveCalibration(after)) return;
     setDeletion({before:activeProfile, after, note:targetName});
     setWarnings([]);
     setFinishedBanner(false);
   };
 
-  const undoRemoval = () => {
-    // 撤销仅适用于本次删除产生的版本，不能覆盖之后的微调或采集。
-    if (deletion?.after !== activeProfile) return;
-    if (saveCalibration(deletion.before)) setWarnings([]);
+  const undoRemoval = async () => {
+    if (!deletion || deletion.after.id !== activeProfile.id) return;
+    // 用删除后的快照核对原参考音，保留其他页面后来写入的微调。
+    if (await saveCalibration(deletion.before, deletion.after)) setWarnings([]);
   };
 
-  const finalizeCalibration = () => {
+  const finalizeCalibration = async () => {
     const {chest,falsetto,slide,repeat,mix}=takes.current;
     const res = buildCalibrationFromSamples(activeProfile, phaseDone.noise ? noiseRef.current : [], chest, falsetto,
       phaseDone.slide ? slide : [], phaseDone.mix ? mix : [], phaseDone.repeat ? repeat : [], target);
@@ -148,7 +156,7 @@ export const CalibrationView: React.FC<CalibrationViewProps> = ({
         return;
       }
     }
-    if (saveCalibration(res.profile)) setFinishedBanner(true);
+    if (await saveCalibration(res.profile)) setFinishedBanner(true);
   };
 
   useEffect(() => {
@@ -239,20 +247,20 @@ export const CalibrationView: React.FC<CalibrationViewProps> = ({
     setFinishedBanner(false);
   };
 
-  const resetToPreset = () => {
+  const resetToPreset = async () => {
     if (!window.confirm('恢复当前声部的预设？已保存的所有参考音、底噪和手动微调将被清除。')) return;
     stopCapture();
     const preset =
       DEFAULT_CALIBRATION_PROFILES.find((p) => p.voiceType === activeProfile.voiceType) ??
       DEFAULT_CALIBRATION_PROFILES[0];
-    if (saveCalibration({
+    if (await saveCalibration({
       ...preset,
       id: activeProfile.id,
       name: activeProfile.name,
       calibrated: false,
       registerBias: 0,
       updatedAt: Date.now(),
-    })) discardTakes();
+    }, activeProfile, true)) discardTakes();
   };
 
   const biasPct = Math.round((activeProfile.registerBias ?? 0) * 100);
@@ -442,7 +450,7 @@ export const CalibrationView: React.FC<CalibrationViewProps> = ({
       <header className="page-header">
         <div>
           <h1>校准与音域</h1>
-          <p>建立你的个人真假声指纹，让音高与声区判定更贴合自身音色。</p>
+          <p>用自己的声音校准，让声区判断更贴合你的音色。</p>
         </div>
       </header>
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -497,7 +505,7 @@ export const CalibrationView: React.FC<CalibrationViewProps> = ({
                 ))}
               </div>
             )}
-            {deletion?.after === activeProfile && (
+            {deletion?.after.id === activeProfile.id && (
               <div role="status" className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-3 py-1 text-xs shadow-xs">
                 <span>已删除 {deletion.note} 参考</span>
                 <button type="button" disabled={busy} onClick={undoRemoval}
@@ -612,10 +620,10 @@ export const CalibrationView: React.FC<CalibrationViewProps> = ({
               step={1}
               value={biasPct}
               onChange={(e) =>
-                onSaveProfile({
+                void saveSlider({
                   ...activeProfile,
                   registerBias: Number(e.target.value) / 100,
-                })
+                }, 'registerBias')
               }
               className="w-full cursor-pointer"
             />
@@ -641,7 +649,7 @@ export const CalibrationView: React.FC<CalibrationViewProps> = ({
               恢复预设
             </button>
           </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="voice-profiles grid grid-cols-1 gap-2 sm:grid-cols-2">
             {profiles.map((p) => {
               const selected = p.id === activeProfile.id;
               return (
@@ -722,10 +730,10 @@ export const CalibrationView: React.FC<CalibrationViewProps> = ({
               value={activeProfile.minMidi}
               display={midiToNoteInfo(activeProfile.minMidi).noteName}
               onChange={(v) =>
-                onSaveProfile({
+                void saveSlider({
                   ...activeProfile,
                   minMidi: Math.min(v, activeProfile.maxMidi - 6),
-                })
+                }, 'minMidi')
               }
             />
             <RangeSlider
@@ -735,10 +743,10 @@ export const CalibrationView: React.FC<CalibrationViewProps> = ({
               value={activeProfile.maxMidi}
               display={midiToNoteInfo(activeProfile.maxMidi).noteName}
               onChange={(v) =>
-                onSaveProfile({
+                void saveSlider({
                   ...activeProfile,
                   maxMidi: Math.max(v, activeProfile.minMidi + 6),
-                })
+                }, 'maxMidi')
               }
             />
             <RangeSlider
@@ -748,11 +756,11 @@ export const CalibrationView: React.FC<CalibrationViewProps> = ({
               value={activeProfile.passaggioLowMidi}
               display={midiToNoteInfo(activeProfile.passaggioLowMidi).noteName}
               onChange={(v) =>
-                onSaveProfile({
+                void saveSlider({
                   ...activeProfile,
                   passaggioSource: 'manual', slideCenters: undefined,
                   passaggioLowMidi: Math.min(v, activeProfile.passaggioHighMidi - 1),
-                })
+                }, 'passaggioLowMidi')
               }
             />
             <RangeSlider
@@ -762,11 +770,11 @@ export const CalibrationView: React.FC<CalibrationViewProps> = ({
               value={activeProfile.passaggioHighMidi}
               display={midiToNoteInfo(activeProfile.passaggioHighMidi).noteName}
               onChange={(v) =>
-                onSaveProfile({
+                void saveSlider({
                   ...activeProfile,
                   passaggioSource: 'manual', slideCenters: undefined,
                   passaggioHighMidi: Math.max(v, activeProfile.passaggioLowMidi + 1),
-                })
+                }, 'passaggioHighMidi')
               }
             />
           </div>

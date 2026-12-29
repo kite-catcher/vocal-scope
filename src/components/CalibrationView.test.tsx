@@ -48,7 +48,8 @@ async function mount(allowWrite = true) {
     return <CalibrationView profiles={[profile]} activeProfile={profile}
       onSelectProfile={() => {}} isListening onEnsureMic={async () => true}
       framesRef={framesRef} latestFrame={null} latestLevelDb={-60} a4Hz={440}
-      onSaveProfile={p => {
+      onSaveProfile={async p => {
+        await Promise.resolve();
         if (!save(p)) return false;
         setProfile(p);
         return true;

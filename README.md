@@ -3,11 +3,22 @@
   <img src="docs/assets/VocalKite-line.svg" width="420" alt="声鸢 VocalKite">
 </picture>
 
-# 声鸢 VocalKite 1.6.0-alpha.6
+# 声鸢 VocalKite 1.6.0-alpha.7
 
 开发接续请先看 [项目交接](CODEX_PROJECT_HANDOFF.md)。[声区复核研究](docs/register-review.md) 已冻结。请勿将个人录音、备份或测试数据提交至仓库。
 
 用于 PC 与安卓的清唱练习工具。SwiftF0 在本地估计音高，声区由谐波特征与个人样本推算。声区标签、胸头倾向与闭合分数仅供练习参考。单独导入清唱时没有原曲旋律，距最近半音的平均距离不能当作跟唱分数。
+
+## V1.6.0-alpha.7 液态玻璃界面与练唱可靠性
+
+测试候选版本。四个页面沿用原来的入口，桌面和手机采用半透明导航、分层面板和深色音高曲线。支持键盘焦点、减少动态效果和高对比度显示。
+
+- **保存录音**　实时录制、导入与重解析另存均分配独立编号。原声提交成功后才关联伴奏。若显示临时保留，请先导出 WAV 或重试，切勿关页。
+- **校准档案**　同一浏览器、同一地址下的页面会合并不同声部和不同字段的修改。遇到同项冲突时会保留对方已保存的值，提示核对本次修改。升级后请先关闭仍在运行旧版的其他页面。
+- **伴奏检查**　只播不唱期间仍会提示可能的串音，检查片段不加入练唱音域。换曲失败时保留原伴奏，文件错误与本次提醒分别显示。请继续使用耳机。
+- **旋律对照**　若音高匹配结果与多处停顿明显矛盾，会提示手动核对起唱位置，避免因错位给出虚高分数。
+
+详见 [alpha.7 测试报告](VocalKite-v1.6.0-alpha.7-测试报告.md)。Android 调试包供试用，真实耳机延迟和蓝牙路由仍需设备验证。
 
 ## V1.6.0-alpha.6 本地耳机伴奏
 
@@ -161,7 +172,7 @@ npm run serve:lan
 4. 进入页面后点击浏览器菜单「添加到主屏幕 / 安装应用」，之后即可像原生 App 一样**离线独立打开**。
 
 ### 3. 安卓独立 APK（GitHub Actions 云端自动打包）
-本仓库已内置 `capacitor.config.ts`、`scripts/patch-android-manifest.mjs` 与 `.github/workflows/build-android-apk.yml`。推送到 GitHub 后，进入仓库 **Actions → Build Android Debug APK → Run workflow**，等待构建完成即可下载 `vocalscope-debug-apk` 安装包（无需在本机安装十几 GB 的 Android SDK）。
+本仓库已内置 `capacitor.config.ts`、`scripts/patch-android-manifest.mjs` 与 `.github/workflows/build-android-apk.yml`。在仓库 **Actions → Build Android Debug APK** 中选择目标提交对应的成功运行，下载产物并解压 APK。手动运行时核对所选分支和版本。云端调试签名可能与已安装版本不同，请先导出备份，遇到签名冲突不要卸载原应用。
 
 ## 准确度最佳实践
 - **保持开启「原始人声（高准确）」模式**：系统自带降噪/回声消除/自动增益会大幅扭曲泛音比例，容易把真声或强混误判成假声或气声。

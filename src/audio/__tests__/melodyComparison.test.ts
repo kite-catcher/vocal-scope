@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compareMelodies, evaluatePitch } from '../melodyComparison';
-import { mapTime, type MelodyPoint } from '../referenceMelody';
+import { makeMelody, mapTime, type MelodyPoint } from '../referenceMelody';
 
 // Synthetic, uneven plateaus test timing independently of the pitch detector.
 const levels = [62, 57, 64, 61, 67, 60, 58, 65, 62, 56];
@@ -23,6 +23,44 @@ function series(
   return points;
 }
 const ref = series();
+
+function phrase(gap:number, direction=1, error:'head'|'tail'|null=null, shift=0, delay=0) {
+  const frames=[];
+  for (let k=0;k<10;k++) {
+    const silence=gap || 4+(k%3)*2;
+    for (let f=0;f<64+silence;f++) {
+      const wrong=error==='tail' ? f>=32 : error==='head' && f<32;
+      const midi=60+direction*(k+(wrong ? 1 : 0))+shift;
+      frames.push({voiced:f<64,timeSec:frames.length*.016+delay,
+        confidence:f<64?.99:0,frequencyHz:f<64 ? 440*2**((midi-69)/12) : 0});
+    }
+  }
+  return makeMelody(frames,440);
+}
+
+describe('停顿与整体起音位置',()=>{
+  it.each([[4,1],[8,1],[4,-1],[0,-1],[0,1]])('停顿 %i 帧、方向 %i，不能移动时间掩盖半段误差',(gap,direction)=>{
+    const reference=phrase(gap,direction);
+    for (const error of ['tail','head'] as const) {
+      const take=phrase(gap,direction,error);
+      expect(evaluatePitch(take,reference,{offsetSec:0,semitones:0})?.original).toBe(.5);
+      const result=compareMelodies(take,reference);
+      if (!result.ok) expect(result.reason).toMatch(/对齐|调差|旋律/);
+      else {
+        const score=evaluatePitch(take,reference,result);
+        expect(Math.abs(result.offsetSec)).toBeLessThan(.08);
+        expect(score?.original).toBeCloseTo(.5,1);
+        expect(score?.adjusted).toBeCloseTo(.5,1);
+      }
+    }
+  });
+  it.each([[0,0],[1,0],[0,.512],[1,.512],[-1,.512]])('保留真实移调 %i 与晚起 %f',(shift,delay)=>{
+    const {m,score}=match(phrase(4,1,null,shift,delay),phrase(4));
+    expect(m.semitones).toBe(shift);
+    expect(Math.abs(m.offsetSec-delay)).toBeLessThan(.08);
+    expect(score.adjusted).toBeGreaterThanOrEqual(.95);
+  });
+});
 function match(take:MelodyPoint[], reference=ref) {
   const m = compareMelodies(take, reference);
   if (!m.ok) throw Error(m.reason);

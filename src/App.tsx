@@ -29,10 +29,11 @@ import type { PlaybackAnchor } from './audio/trackTime';
 import { BackingPanel } from './components/BackingPanel';
 import { StableRange } from './audio/dsp/stableRange';
 import { VibratoAnalyzer } from './audio/dsp/vibratoAnalyzer';
-import { loadProfiles, loadSettings, saveProfiles, saveSettings } from './storage/profileStore';
+import { loadProfiles, loadSettings, PROFILES_KEY, ProfileConflict, readProfiles, saveProfile,
+  saveSettings, type ProfileControl, type SaveProfile } from './storage/profileStore';
 import {
   exportRecordingBackup, exportRecordingCsv, exportRecordingWav, getRecordingStorage, listRecordings,
-  restoreRecordingBackup, saveRecording, summarizeFrames, updateAnalysis, type RecordingMeta, type RecordingStorage,
+  restoreRecordingBackup, createRecording, newRecordingId, summarizeFrames, updateAnalysis, type RecordingMeta, type RecordingStorage,
 } from './storage/recordingStore';
 import { MonitorView } from './components/MonitorView';
 import { CalibrationView } from './components/CalibrationView';
@@ -43,6 +44,13 @@ import { PracticeControls, type PracticeSnapshot } from './components/PracticeCo
 
 type AppTab = 'monitor' | 'calibrate' | 'practice' | 'archive';
 
+// 仅在导航内移动时更新高光，不经由 React 或音频帧循环。
+function lightTabs(event: React.PointerEvent<HTMLElement>) {
+  const bar = event.currentTarget;
+  if (event.pointerType !== 'mouse' || !window.matchMedia('(prefers-reduced-motion: no-preference)').matches) return;
+  bar.style.setProperty('--highlight', (event.clientX - bar.getBoundingClientRect().left) + 'px');
+}
+
 const MAX_LIVE_FRAMES = 60 * 180; // 最多保留约 3 分钟实时帧，防内存膨胀
 
 export const App: React.FC = () => {
@@ -52,6 +60,9 @@ export const App: React.FC = () => {
   const stopReview = useRef<(() => void) | null>(null);
   const [practice, setPractice] = useState<PracticeSnapshot>();
   const [profiles, setProfiles] = useState<CalibrationProfile[]>(() => loadProfiles());
+  const [profileDraft, setProfileDraft] = useState<{
+    edit:CalibrationProfile; base:CalibrationProfile; control?:ProfileControl; message:string;
+  } | null>(null);
   const [settings, setSettings] = useState<UserSettings>(() => loadSettings());
   const [recordings, setRecordings] = useState<RecordingMeta[]>([]);
   const [storage, setStorage] = useState<RecordingStorage>();
@@ -90,7 +101,8 @@ export const App: React.FC = () => {
   const [sessionStats, setSessionStats] = useState({ minMidi: 0, maxMidi: 0, chestMaxMidi: 0 });
   const [saving, setSaving] = useState(false);
   const [saveProgress, setSaveProgress] = useState<number | null>(null);
-  const [unsaved, setUnsaved] = useState<PracticeRecording | null>(null);
+  type PendingTake = { rec:PracticeRecording; anchor?:PlaybackAnchor; track?:HTMLAudioElement };
+  const [unsaved, setUnsaved] = useState<PendingTake | null>(null);
   const [fileTask, setFileTask] = useState('');
   const [fileResult, setFileResult] = useState('');
   const fileBusy = useRef(false);
@@ -114,7 +126,7 @@ export const App: React.FC = () => {
   const exportTake = (rec: RecordingMeta | PracticeRecording, format: 'csv' | 'wav') =>
     runFileTask('正在导出文件', () => format === 'csv' ? exportRecordingCsv(rec) : exportRecordingWav(rec));
   // 录制到首份 WAV 提交期间共用监听器，提交后的离线分析可以安全中断。
-  const needsGuard = isRecording || !!unsaved || (saving && saveProgress === null);
+  const needsGuard = isRecording || !!unsaved || !!profileDraft || (saving && saveProgress === null);
   useEffect(() => {
     if (!needsGuard) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
@@ -221,7 +233,7 @@ export const App: React.FC = () => {
         setEngineState(engine);
         const target = framesRef.current;
         for (const f of newFrames) {
-          backing.sample(f);
+          if (backing.sample(f)) continue;
           target.push(f);
           if (f.voiced && f.midiFloat > 0) {
             lastVoicedRef.current = { frame: f, atMs: performance.now() };
@@ -350,16 +362,48 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleSaveProfile = (updated: CalibrationProfile) => {
-    const next = profiles.map(p => p.id === updated.id ? updated : p);
-    try {
-      saveProfiles(next);
-    } catch {
-      setErrorBanner('校准档案未保存。请检查可用空间或浏览器存储权限后重试。');
+  useEffect(() => {
+    const sync = (event:StorageEvent) => {
+      if (event.key !== PROFILES_KEY && event.key !== null) return;
+      try { setProfiles(readProfiles()); }
+      catch { setErrorBanner('无法读取其他页面的校准档案，已保留当前设置。'); }
+    };
+    window.addEventListener('storage',sync);
+    return () => window.removeEventListener('storage',sync);
+  }, []);
+
+  const handleSaveProfile: SaveProfile = async (edit,control,base=profiles.find(p=>p.id===edit.id)) => {
+    if (!base) {
+      setErrorBanner('找不到原校准档案，请重新选择声部。');
       return false;
     }
-    setProfiles(next);
+    try {
+      const next = await saveProfile(base, edit, control);
+      setProfiles(next);
+      setProfileDraft(d => d?.base.id===base.id && d.control===control ? null : d);
+    } catch (error) {
+      const message = error instanceof ProfileConflict ? error.message :
+        '校准档案未保存。请检查可用空间或浏览器存储权限后重试。';
+      setProfileDraft({edit,base,control,message});
+      if (error instanceof ProfileConflict) setProfiles(loadProfiles());
+      return false;
+    }
     return true;
+  };
+
+  const retryProfile = () => {
+    if (!profileDraft) return;
+    const { edit, base, control } = profileDraft;
+    const latest = profiles.find(p=>p.id===base.id);
+    if (latest && control && control!=='reset' && latest[control]!==base[control]) {
+      if (!window.confirm('其他页面已修改此项。确定用本页的微调覆盖当前值吗？')) return;
+      const next = {...latest, [control]:edit[control]};
+      if (control==='passaggioLowMidi' || control==='passaggioHighMidi') {
+        next.passaggioSource='manual';
+        next.slideCenters=undefined;
+      }
+      void handleSaveProfile(next,control,latest);
+    } else void handleSaveProfile(edit,control,base);
   };
 
   const handleClearCanvas = useCallback(() => {
@@ -381,14 +425,15 @@ export const App: React.FC = () => {
     setIsHeldNote(false);
   }, [handleClearCanvas, resetStats]);
 
-  const startInput = useCallback(async (config: UserSettings, signal?:AbortSignal) => {
+  const startInput = useCallback(async (config: UserSettings, signal?:AbortSignal, diagnostic=false) => {
     if (micPending.current) return false;
     micPending.current = true;
     setStarting(true);
     try {
       setErrorBanner(null);
       await vocalAudioEngine.startMic(config.rawMicMode, config.micDeviceId, signal);
-      resetMonitor();
+      backing.resetCapture();
+      if (!diagnostic) resetMonitor();
       setInputLost(false);
       setIsListening(true);
       void refreshMicDevices();
@@ -402,7 +447,7 @@ export const App: React.FC = () => {
       micPending.current = false;
       setStarting(false);
     }
-  }, [refreshMicDevices, resetMonitor]);
+  }, [refreshMicDevices, resetMonitor, backing]);
 
   const ensureMicStarted = useCallback(async () =>
     vocalAudioEngine.isActive() || (!saving && startInput(settings)), [saving, settings, startInput]);
@@ -431,7 +476,7 @@ export const App: React.FC = () => {
       return;
     }
     const rec: PracticeRecording = {
-      id: `live-${Date.now()}`,
+      id: newRecordingId('live'),
       title: `练唱录音 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`,
       note: '',
       createdAt: Date.now(),
@@ -440,11 +485,12 @@ export const App: React.FC = () => {
       analysis,
       frames: [],
     };
-    if (anchor) backing.link(rec.id,anchor);
-    await persistTake(rec);
+    await persistTake({ rec, anchor, track:anchor ? backing.player.audio : undefined });
   };
 
-  const persistTake = async (rec: PracticeRecording) => {
+  const persistTake = async (take: PendingTake) => {
+    const { rec, anchor, track } = take;
+    let saved: RecordingMeta;
     const { analysis, audioBlob } = rec;
     if (!analysis || !audioBlob) return;
     setSaving(true);
@@ -452,7 +498,8 @@ export const App: React.FC = () => {
     setErrorBanner(null);
     try {
       // 先保存原声。曲线按 WAV 从零分析，独立于实时缓存、清屏和推理积压。
-      const saved = await saveRecording(rec);
+      saved = await createRecording(rec);
+      if (anchor && track && track === backing.player.audio) backing.link(saved.id, anchor);
       setUnsaved(null);
       setSaveProgress(0);
       try {
@@ -464,15 +511,15 @@ export const App: React.FC = () => {
       }
       await refreshRecordings();
     } catch (err) {
-      setUnsaved(rec);
+      setUnsaved(take);
       setErrorBanner('本地保存失败，请检查存储空间。' + String(err));
       return;
     } finally {
       setSaving(false);
     }
-    setSavedToast({ id: rec.id, title: rec.title });
+    setSavedToast({ id: saved.id, title: saved.title });
     window.setTimeout(() => {
-      setSavedToast((cur) => (cur?.id === rec.id ? null : cur));
+      setSavedToast((cur) => (cur?.id === saved.id ? null : cur));
     }, 6500);
   };
 
@@ -524,7 +571,7 @@ export const App: React.FC = () => {
     if (backing.view().mode === 'preview') backing.stop();
     const alreadyListening = vocalAudioEngine.isActive();
     void backing.run(mode, {
-      open: async signal => alreadyListening || startInput(settings,signal),
+      open: async signal => alreadyListening || startInput(settings,signal,mode==='check'),
       close: () => {
         if (!alreadyListening && vocalAudioEngine.isActive() && !capture.current) {
           vocalAudioEngine.stopMic();
@@ -563,7 +610,8 @@ export const App: React.FC = () => {
   ];
 
   return (
-    <div className="min-h-screen bg-bg text-foreground flex flex-col">
+    <div className="vocal-app min-h-screen text-foreground flex flex-col"
+      style={{ '--tab-index': navItems.findIndex(item => item.id === tab), '--tab-count': navItems.length } as React.CSSProperties}>
       {/* 顶部栏 */}
       <header className="app-header safe-pt sticky top-0 z-30">
         <div className="app-bar">
@@ -578,7 +626,7 @@ export const App: React.FC = () => {
           </div>
 
           {/* 桌面端导航 Tabs */}
-          <nav aria-label="主导航" className="app-tabs hidden lg:flex">
+          <nav aria-label="主导航" className="app-tabs glass-tabs hidden lg:grid" onPointerMove={lightTabs}>
             {navItems.map((item) => {
               const active = tab === item.id;
               return (
@@ -659,7 +707,7 @@ export const App: React.FC = () => {
           本机可用空间不足，录音可能无法保存。请前往「存档与复盘」备份并清理旧录音。
         </p>
       )}
-      {needRefresh && !isRecording && !saving && !unsaved && !exporting && (
+      {needRefresh && !isRecording && !saving && !unsaved && !profileDraft && !exporting && (
         <div className="mx-auto mt-2.5 w-full max-w-[1600px] px-3 sm:px-5">
           <div className="flex items-center justify-between gap-3 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-xs text-sky-200">
             <div className="flex items-center gap-2">
@@ -686,12 +734,12 @@ export const App: React.FC = () => {
       )}
       {unsaved && !saving && (
         <section className="mx-auto mt-3 max-w-[1600px] rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 text-sm text-amber-100">
-          <p role="alert">这段 {unsaved.durationSec.toFixed(1)} 秒的原声仅临时保留。关闭或刷新应用会丢失录音，请先保存或导出。</p>
+          <p role="alert">这段 {unsaved.rec.durationSec.toFixed(1)} 秒的原声仅临时保留。关闭或刷新应用会丢失录音，请先保存或导出。</p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <button disabled={exporting} className="min-h-11 rounded-lg bg-amber-200 px-4 text-slate-950"
               onClick={() => void persistTake(unsaved)}>重新保存</button>
             <button disabled={exporting} className="min-h-11 rounded-lg border border-amber-300/50 px-4"
-              onClick={() => void exportTake(unsaved, 'wav')}>{exporting ? '导出中…' : '导出 WAV'}</button>
+              onClick={() => void exportTake(unsaved.rec, 'wav')}>{exporting ? '导出中…' : '导出 WAV'}</button>
             <button disabled={exporting} className="min-h-11 px-3" onClick={() => {
               if (window.confirm('确定放弃临时录音？未导出的原声将无法恢复。')) {
                 setUnsaved(null);
@@ -703,6 +751,13 @@ export const App: React.FC = () => {
       )}
 
       {/* 错误或降级提示条 */}
+      {profileDraft && (
+        <div role="alert" className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center gap-3 px-4 text-sm">
+          <span>{profileDraft.base.name} · {profileDraft.message} 已暂存本次修改。</span>
+          <button type="button" className="min-h-11 text-brand" onClick={retryProfile}>重试保存</button>
+          <button type="button" className="min-h-11" onClick={()=>setProfileDraft(null)}>放弃修改</button>
+        </div>
+      )}
       {(errorBanner || engineWarning) && (
         <div className="mx-auto mt-2.5 w-full max-w-[1600px] px-3 sm:px-5">
           <div className="flex items-start justify-between gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
@@ -831,7 +886,7 @@ export const App: React.FC = () => {
 
       {/* 移动端/平板底部导航 */}
       <nav aria-label="主导航" className="bottom-tabs safe-pb fixed bottom-0 left-0 right-0 z-30 lg:hidden">
-        <div className="grid grid-cols-4 gap-1">
+        <div className="glass-tabs grid" onPointerMove={lightTabs}>
           {navItems.map((item) => {
             const active = tab === item.id;
             return (

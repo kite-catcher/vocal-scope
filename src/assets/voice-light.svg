@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 108" fill="none">
+  <defs>
+    <linearGradient id="light">
+      <stop stop-color="#32dcff" stop-opacity="0"/><stop offset=".18" stop-color="#3bdbff"/>
+      <stop offset=".39" stop-color="#78f6ff"/><stop offset=".52" stop-color="#78a5ff"/>
+      <stop offset=".71" stop-color="#bd93ff"/><stop offset=".83" stop-color="#ffaadf"/>
+      <stop offset="1" stop-color="#ff95ec" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="bloom">
+      <stop stop-color="#7d7dff" stop-opacity=".47"/><stop offset="1" stop-color="#5081ff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <ellipse cx="210" cy="54" rx="200" ry="53" fill="url(#bloom)"/>
+  <g stroke="url(#light)" stroke-width="1.4">
+    <path d="M0 54C100 54 90 94 155 54S207 -8 263 54S311 54 420 54" fill="url(#light)" fill-opacity=".2"/>
+    <path opacity=".8" d="M0 54C100 54 90 89 155 54S207 4 263 54S311 54 420 54"/>
+    <path opacity=".65" d="M0 54C100 54 90 84 155 54S207 14 263 54S311 54 420 54"/>
+    <path opacity=".52" d="M0 54C100 54 90 79 155 54S207 24 263 54S311 54 420 54"/>
+    <path opacity=".4" d="M0 54C100 54 90 74 155 54S207 34 263 54S311 54 420 54"/>
+    <path d="M0 54C67 54 97 24 148 54S198 121 249 54S303 57 420 54" fill="url(#light)" fill-opacity=".22"/>
+    <path opacity=".75" d="M0 54C67 54 97 29 148 54S198 110 249 54S303 57 420 54"/>
+    <path opacity=".64" d="M0 54C67 54 97 34 148 54S198 99 249 54S303 57 420 54"/>
+    <path opacity=".48" d="M0 54C67 54 97 39 148 54S198 88 249 54S303 57 420 54"/>
+    <path opacity=".32" d="M0 54C67 54 97 44 148 54S198 77 249 54S303 57 420 54"/>
+    <path stroke-width="1.85" d="M0 54Q72 54 107 54C130 54 155 1 190 54S230 68 262 54S331 54 420 54"/>
+  </g>
+</svg>

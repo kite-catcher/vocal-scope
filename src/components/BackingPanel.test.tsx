@@ -28,3 +28,25 @@ it('exposes an accessible disclosure, cancellation and no implicit input request
     vi.unstubAllGlobals();
   }
 });
+
+it('坏文件保留原伴奏时，选曲结果与本次串音提醒均可读', async()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  const player=new BackingPlayer();
+  const session=new BackingSession(player);
+  vi.spyOn(player,'view').mockReturnValue({name:'可用.wav',duration:42,loading:false,error:'无法读取伴奏。'});
+  vi.spyOn(session,'view').mockReturnValue({
+    mode:'check',phase:'playing',count:0,confirmed:true,message:'可能有串音。',
+  });
+  const el=document.createElement('div');
+  const root=createRoot(el);
+  try {
+    await act(async()=>root.render(<BackingPanel session={session} blocked={false} onStart={()=>{}}/>));
+    expect(el.textContent).toContain('无法读取伴奏');
+    expect(el.textContent).toContain('继续使用原伴奏');
+    expect(el.textContent).toContain('可能有串音');
+  } finally {
+    await act(async()=>root.unmount());
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});

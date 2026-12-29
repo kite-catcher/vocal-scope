@@ -89,6 +89,7 @@ export function BackingPanel({session,onStart,blocked}:Props) {
           '倒数三拍后只录麦克风。关闭页面后需重选伴奏。'}</p>
       </>}
     </div>}
-    {(message || error) && <p className="backing-alert" role="status">{error || message}</p>}
+    {message && <p className="backing-alert" role="status">{message}</p>}
+    {error && <p className="backing-alert" role="status">{error}{name && ' 继续使用原伴奏。'}</p>}
   </section>;
 }

@@ -37,10 +37,17 @@ function abortActive(tx: Pick<IDBTransaction, 'abort' | 'error'>) {
   }
 }
 
-function newAudioId() {
+function randomId() {
   // 创建录音时就分配独立原声 ID，避免在同毫秒或跨设备恢复时依赖录音标题及时间。
   return Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('');
 }
+
+type RecordingKind = 'live' | 'review' | 'rec';
+export function newRecordingId(kind: RecordingKind) {
+  return kind + '-' + randomId();
+}
+
+class RecordingConflict extends Error {}
 
 function prepareAnalysis(rec: RecordingDetail) {
   const { frames, audioBlob, ...rest } = rec;
@@ -72,7 +79,7 @@ async function migrateV1(db: IDBPDatabase<VocalScopeDB>, tx: Parameters<Upgrade>
   let cursor = await legacy.openCursor();
   while (cursor) {
     const item = cursor.value;
-    const audioId = item.audioBlob ? newAudioId() : undefined;
+    const audioId = item.audioBlob ? randomId() : undefined;
     const { meta, curve } = splitRecording(item, audioId, item.audioBlob?.size);
     await metadata.add(meta);
     await curves.add(curve, item.id);
@@ -319,33 +326,42 @@ function serialized<Args extends unknown[], Result>(operation: (...args: Args) =
 }
 
 export const saveRecording = serialized(async (rec: RecordingDetail) => {
+  if (rec.audioBlob && rec.audioId) throw new Error('不能同时提交新原声和已有原声编号。');
   return writeAll(async tx => {
     const meta = tx.objectStore('recordings_meta');
-    const existing = await meta.get(rec.id);
-    if (existing && rec.audioId && existing.audioId !== rec.audioId) {
-      throw new Error('此录音已经变更，请刷新存档后重试');
-    }
-    // 同一 ID 的第二次保存仅补齐曲线，重解析的新 ID 沿用原来的 audioId。
-    let audioId = existing?.audioId ?? rec.audioId;
-    let audioBytes = existing?.audioBytes ?? 0;
+    if (await meta.get(rec.id)) throw new RecordingConflict('录音编号已存在，旧录音未修改。');
+    // 只有重解析另存才可以明确指定已有原声。补写帧必须走 updateAnalysis。
+    let audioId = rec.audioId;
+    let audioBytes = 0;
     let fresh: Blob | undefined;
-    if (audioId && !existing) {
+    if (audioId) {
       const source = await meta.index('by-audio').get(audioId);
       if (!source) throw new Error('原声已删除，无法另存此次分析');
       audioBytes = source.audioBytes;
-    } else if (!audioId && rec.audioBlob) {
+    } else if (rec.audioBlob) {
       fresh = rec.audioBlob;
-      audioId = newAudioId();
+      audioId = randomId();
       audioBytes = fresh.size;
     }
     const part = splitRecording(rec, audioId, audioBytes);
     // 每次发起请求后立即接住它的结果。后续调用同步抛错时，回滚不会留下悬空的 Promise。
     if (fresh && audioId) await tx.objectStore('recordings_audio').add(fresh, audioId);
-    await meta.put(part.meta);
-    await tx.objectStore('recordings_frames').put(part.curve, rec.id);
+    await meta.add(part.meta);
+    await tx.objectStore('recordings_frames').add(part.curve, rec.id);
     return part.meta;
   });
 });
+
+// 仅在明确的新建主键冲突时换号一次。提交失败由调用方保留临时 WAV。
+export async function createRecording(rec: RecordingDetail) {
+  try {
+    return await saveRecording(rec);
+  } catch (error) {
+    if (!(error instanceof RecordingConflict)) throw error;
+    const kind = rec.id.startsWith('live-') ? 'live' : rec.id.startsWith('review-') ? 'review' : 'rec';
+    return saveRecording({ ...rec, id:newRecordingId(kind) });
+  }
+}
 
 // 串行写锁不保证页面持有的详情仍然新鲜。只合并本次分析，保留其他页面保存的备注。
 export const updateAnalysis = serialized(async (rec: RecordingDetail) => {
@@ -461,7 +477,7 @@ export const restoreRecordingBackup = serialized(async (file: Blob) => {
           const collision = await originals.getKey(from);
           let to = from;
           if (!collision || !reusable.has(from)) {
-            if (collision) to = newAudioId();
+            if (collision) to = randomId();
             await originals.add(audio, to);
           }
           mapped.set(from, to);

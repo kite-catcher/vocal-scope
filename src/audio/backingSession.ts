@@ -41,6 +41,7 @@ export class BackingSession {
   private listeners=new Set<()=>void>();
   private current?: Run;
   private stable?: {midi:number; start:number; last:number};
+  private checks: {start:number; end:number}[]=[];
   private links=new Map<string,PlaybackAnchor>();
   constructor(readonly player:BackingPlayer) {}
   view=()=>this.state;
@@ -57,18 +58,30 @@ export class BackingSession {
   }
   link(id:string,anchor:PlaybackAnchor) {this.links.set(id,anchor);}
   anchor(id:string) {return this.links.get(id);}
-  clearLinks() {this.links.clear();}
+  clearLinks() {
+    this.links.clear();
+    if (!this.current && this.state.message) this.update({message:''});
+  }
 
-  // Only the explicit silent listening check interprets sustained input as a possible leak.
+  resetCapture() {
+    this.checks=[];
+    this.stable=undefined;
+  }
+
+  // Worker 按采样时间依次返回。即使此时已结束检查，迟到帧仍归原来的诊断区间。
   sample(frame:Pick<PitchFrame,'timeSec'|'midiFloat'|'voiced'>) {
-    if (this.state.mode!=='check' || this.state.phase!=='playing' || this.state.message) return;
     const {timeSec:t,midiFloat:m}=frame;
-    if (!frame.voiced) {this.stable=undefined;return;}
+    while (this.checks.length && t>=this.checks[0].end) this.checks.shift();
+    const check=this.checks[0];
+    if (!check || t<check.start) return false;
+    if (check.end!==Infinity || this.state.phase!=='playing' || this.state.message) return true;
+    if (!frame.voiced) {this.stable=undefined;return true;}
     if (!this.stable || t-this.stable.last>.1 || Math.abs(m-this.stable.midi)>1) {
       this.stable={midi:m,start:t,last:t};
     }
     this.stable.last=t;
     if (t-this.stable.start>=.65) this.update({message:'检测到持续音高，可能有串音。请降低耳机音量并检查麦克风。'});
+    return true;
   }
 
   async run(mode:BackingMode,input:BackingInput) {
@@ -110,6 +123,7 @@ export class BackingSession {
         }
         if (!ok) return this.stop('无法启用麦克风，请检查权限。');
         const first=input.clock(), deadline=performance.now()+4000;
+        if (mode==='check') this.checks.push({start:first,end:Infinity});
         while (input.clock()<=first) {
           if (performance.now()>=deadline) return this.stop('未收到麦克风采样，请检查输入设备。');
           await wait(25,signal);
@@ -153,6 +167,8 @@ export class BackingSession {
     run.audio.pause();
     run.audio.muted=false;
     const {mode}=this.state;
+    const last=this.checks.at(-1);
+    if (mode==='check' && last?.end===Infinity) last.end=run.input.clock();
     if (mode==='record' || mode==='check') this.player.seek(run.position);
     this.update({phase:'idle',mode:null,count:0,message:message ?? this.state.message});
     if (run.recording) run.input.finish(run.anchor);

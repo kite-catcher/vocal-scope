@@ -21,6 +21,39 @@ function setup() {
 beforeEach(()=>vi.useFakeTimers());
 afterEach(()=>{vi.useRealTimers();vi.restoreAllMocks();});
 describe('backing transport',()=>{
+  it('按采样时间隔离连续检查，停止后迟到的帧不参与练唱，新采集重新计时',async()=>{
+    const {session,inputs}=setup();
+    const frame=(timeSec:number)=>session.sample({timeSec,voiced:true,midiFloat:57});
+    await vi.advanceTimersByTimeAsync(1000);
+    void session.run('check',inputs);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(frame(.99)).toBe(false);
+    expect(frame(1)).toBe(true);
+    session.stop();
+    await vi.advanceTimersByTimeAsync(250);
+    void session.run('check',inputs);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(frame(1.99)).toBe(true);
+    expect(frame(2)).toBe(false);
+    expect(frame(2.25)).toBe(true);
+    session.stop('输入已中断');
+    expect(frame(2.74)).toBe(true);
+    expect(frame(2.75)).toBe(false);
+    session.resetCapture();
+    expect(frame(1.5)).toBe(false);
+  });
+
+  it('前次迟到的检查帧不能触发下一次的告警',async()=>{
+    const {session,inputs}=setup();
+    void session.run('check',inputs);
+    await vi.advanceTimersByTimeAsync(1200);
+    session.stop();
+    void session.run('check',inputs);
+    await vi.advanceTimersByTimeAsync(200);
+    for(let i=1;i<65;i++) session.sample({voiced:true,timeSec:i*.016,midiFloat:57});
+    expect(session.view().message).toBe('');
+    session.stop();
+  });
   it('preview never asks for permission, and monitoring never records',async()=>{
     const {session,inputs,audio}=setup();
     void session.run('preview',inputs);
@@ -119,5 +152,8 @@ describe('backing transport',()=>{
     for(let i=66;i<140;i++) session.sample({voiced:true,timeSec:i*.016,midiFloat:60});
     expect(session.view().message).toMatch(/串音/);
     session.stop();
+    expect(session.view().message).toMatch(/串音/);
+    session.clearLinks();
+    expect(session.view().message).toBe('');
   });
 });

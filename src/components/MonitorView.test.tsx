@@ -63,7 +63,7 @@ async function mount(override?: Partial<UserSettings>) {
           onSelectProfile(id);
           setProfileId(id);
         }}
-        onUpdateProfile={() => {}}
+        onUpdateProfile={async () => true}
         onOpenCalibration={() => {}}
         micDevices={[
           { deviceId: 'mic-1', groupId: 'g1', kind: 'audioinput', label: '外接 USB 电容麦', toJSON: () => ({}) },

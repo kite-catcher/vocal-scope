@@ -2,7 +2,7 @@ import { registerLabel } from '../audio/dsp/registerClassifier';
 import { frameAt } from '../audio/session';
 import { firstVisible, type ReferenceMelody } from '../audio/referenceMelody';
 import React, { useEffect, useRef, useState } from 'react';
-import { Crosshair, ZoomIn, ZoomOut, Radio, X } from 'lucide-react';
+import { AudioLines, Crosshair, Trash2, ZoomIn, ZoomOut, Radio, X } from 'lucide-react';
 import type { CalibrationProfile, PitchFrame } from '../audio/types';
 import { REGISTER_META } from '../audio/types';
 import { isBlackKey, midiToNoteInfo } from '../audio/musicTheory';
@@ -12,6 +12,7 @@ import { pianoSynth } from '../audio/pianoSynth';
 interface PitchRollCanvasProps {
   /** 实时模式读取引擎缓冲区，复盘模式接收只读曲线。 */
   framesRef?: React.RefObject<readonly PitchFrame[]>;
+  onClear?: () => void;
   frames?: readonly PitchFrame[];
   reference?: ReferenceMelody | null;
   takeDuration?: number;
@@ -43,6 +44,7 @@ const DEFAULT_TIME_SPAN = 10; // 秒
 
 export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
   framesRef: liveFrames,
+  onClear,
   frames: recordingFrames,
   reference = null,
   takeDuration = Infinity,
@@ -272,10 +274,11 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
       const midiToY = (midi: number) => plotH - ((midi - mMin) / mSpan) * plotH;
       const timeToX = (t: number) => plotX + ((t - tStart) / v.timeSpanSec) * plotW;
 
-      // 1. 暗夜蓝宝石纵深画布底色（与 Apple Logic Pro 声学视窗质感一致）
-      const bgGrad = ctx.createLinearGradient(0, 0, 0, plotH);
-      bgGrad.addColorStop(0, '#121B2E');
-      bgGrad.addColorStop(1, '#0C1322');
+      // 1. 深色底保持读图对比度，玻璃材质只用于外层控件。
+      const bgGrad = ctx.createLinearGradient(plotX, 0, w, plotH);
+      bgGrad.addColorStop(0, '#102B48');
+      bgGrad.addColorStop(.46, '#0C1931');
+      bgGrad.addColorStop(1, '#201E44');
       ctx.fillStyle = bgGrad;
       ctx.fillRect(plotX, 0, plotW, plotH);
 
@@ -308,7 +311,7 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
         const yBot = midiToY(m - 0.5);
         const black = isBlackKey(m);
         if (black) {
-          ctx.fillStyle = 'rgba(0, 3, 12, 0.18)';
+          ctx.fillStyle = 'rgba(0, 3, 12, 0.10)';
           ctx.fillRect(plotX, yTop, plotW, yBot - yTop);
         }
         const isC = ((m % 12) + 12) % 12 === 0;
@@ -539,9 +542,9 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
       const latest = playheadSec === null ? frames.at(-1) : frameAt(frames, playheadSec);
       const currentMidi = (isLive || playheadSec !== null) && latest?.voiced ? Math.round(latest.midiFloat) : -1;
       const keyShade = ctx.createLinearGradient(0, 0, BLACK_KEY_WIDTH, 0);
-      keyShade.addColorStop(0, '#141923');
-      keyShade.addColorStop(.9, '#252D3C');
-      keyShade.addColorStop(1, '#10131A');
+      keyShade.addColorStop(0, '#192842');
+      keyShade.addColorStop(.9, '#354969');
+      keyShade.addColorStop(1, '#17223C');
       ctx.textBaseline = 'middle';
 
       for (const black of [false, true]) {
@@ -824,7 +827,15 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
   return (
     <div className="roll-shell">
       <div className="roll-tools flex items-center justify-end gap-1">
-        <span className="mr-auto hidden pl-1 text-xs text-muted lg:block">点按琴键试听 · 拖动回看 · 点选曲线查看详情</span>
+        {onClear && <div className="chart-heading">
+          <h2><AudioLines size={20} aria-hidden/>音高曲线</h2>
+          <button aria-label="清空音高曲线" title="清空曲线" type="button" onClick={onClear}>
+            <Trash2 size={16} aria-hidden/><span>清空曲线</span>
+          </button>
+        </div>}
+        <span className="roll-help mr-auto hidden pl-1 text-xs text-muted lg:block">
+          {keysDisabled ? '琴键试听已暂停' : '点按琴键试听'} · 拖动回看 · 点选曲线查看详情
+        </span>
         <button
           type="button"
           onClick={() => handleZoomTime(0.8)}
@@ -888,6 +899,11 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
       </div>
 
       <div ref={containerRef} className={`roll-stage relative w-full ${heightClass} select-none touch-none`}>
+        {liveFrames && !isLive && !liveFrames.current?.length && (
+          <div className="roll-idle" aria-hidden="true">
+            <span>轻点「开始检测」，试唱一个音</span>
+          </div>
+        )}
         <canvas
           ref={canvasRef}
           aria-label={keysDisabled ? '音高曲线，当前暂停琴键试听，拖拽查看或点击曲线查看帧详情'

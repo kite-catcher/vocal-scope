@@ -1,5 +1,6 @@
+import type { SaveProfile } from '../storage/profileStore';
 import React, { useEffect, useState } from 'react';
-import { Trash2, RotateCcw, SlidersHorizontal, AudioLines, ChevronDown } from 'lucide-react';
+import { RotateCcw, SlidersHorizontal, ChevronDown, Music2, AudioLines, MoveVertical } from 'lucide-react';
 import type { CalibrationProfile, PitchFrame, UserSettings, VibratoMetrics } from '../audio/types';
 import { REGISTER_META } from '../audio/types';
 import { registerLabel } from '../audio/dsp/registerClassifier';
@@ -25,7 +26,7 @@ interface MonitorViewProps {
   profiles: CalibrationProfile[];
   profile: CalibrationProfile;
   onSelectProfile: (id: string) => void;
-  onUpdateProfile: (profile: CalibrationProfile) => void;
+  onUpdateProfile: SaveProfile;
   onOpenCalibration: () => void;
   micDevices: MediaDeviceInfo[];
   settings: UserSettings;
@@ -103,7 +104,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
       </div>
       <section className="meter" aria-label="实时音高和声区">
         <div className="meter-note" data-held={isHeldNote} data-idle={!voiced}>
-          <div className="meter-caption">当前音高 {isHeldNote && <span>上一个音</span>}</div>
+          <div className="meter-caption"><Music2 aria-hidden size={15}/>当前音高 {isHeldNote && <span>上一个音</span>}</div>
           <div className="flex items-center gap-3.5">
             <strong>{noteInfo?.displayLabel ?? '—'}</strong>
             <div>
@@ -125,14 +126,14 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
           <div className="flex justify-between"><small>−50</small><small>0</small><small>+50</small></div>
         </div>
         <div className="meter-register" data-idle={!voiced}>
-          <div className="meter-caption">声区倾向</div>
+          <div className="meter-caption"><AudioLines aria-hidden size={15}/>声区倾向</div>
           <strong><i style={{background: voiced ? regMeta.color : '#c7cbd6'}}/>{register}</strong>
           <small>{voiced && latestFrame
             ? settings.professional || latestFrame.register.uncertain ? latestFrame.register.subLabelZh : '声学估计'
             : isListening ? '请持续唱一个音' : '开启检测后试唱'}</small>
         </div>
         <div className="meter-range" data-idle={!sessionStats.minMidi}>
-          <div className="meter-caption">稳定音域</div>
+          <div className="meter-caption"><MoveVertical aria-hidden size={15}/>稳定音域</div>
           <strong>{range}</strong>
           <small>{sessionStats.minMidi ? '本次练唱' : '等待持续发声'}</small>
         </div>
@@ -316,15 +317,10 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
       </section>
       )}
 
-      <div className="chart-heading">
-        <h2><AudioLines size={19}/>音高曲线</h2>
-        <button aria-label="清空音高曲线" type="button" onClick={onClearCanvas}>
-          <Trash2 size={15}/>清空曲线
-        </button>
-      </div>
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
         <div className={settings.professional ? "lg:col-span-8 xl:col-span-9" : "lg:col-span-12"}>
           <PitchRollCanvas
+            onClear={onClearCanvas}
             framesRef={framesRef}
             isLive={isListening}
             keysDisabled={backingActive}
@@ -334,7 +330,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
             a4Hz={settings.a4Hz}
             showHarmonics={!!settings.professional && settings.showHarmonics}
             followSignal={clearSignal}
-            heightClass="h-[clamp(360px,calc(100dvh-469px),540px)] sm:h-[500px] lg:h-[clamp(388px,calc(100dvh-424px),705px)]"
+            heightClass="h-[clamp(360px,calc(100dvh-469px),540px)] sm:h-[500px] lg:h-[clamp(356px,calc(100dvh-422px),705px)]"
           />
         </div>
         {settings.professional ? <div className="lg:col-span-4 xl:col-span-3">

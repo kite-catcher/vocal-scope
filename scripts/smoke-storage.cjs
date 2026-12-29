@@ -130,7 +130,16 @@ async function checkMigration() {
   const audioBlob = await s.loadAudio(audioId);
   await s.saveRecording({ ...newRec, id: 'live-5', frames: [], audioBlob });
   const saved = await s.loadRecording('live-5');
-  await s.saveRecording({ ...newRec, id: 'live-5', audioBlob });
+  let duplicate;
+  try { await s.saveRecording({ ...newRec, id:'live-5', audioBlob:new Blob(['different']) }); }
+  catch (error) { duplicate = error; }
+  check(duplicate?.message.includes('录音编号') && !(await s.loadRecording('live-5')).frames.length,
+    '同键新建不能覆盖原声或曲线');
+  const separate = await s.createRecording({ ...newRec, id:'live-5', audioBlob });
+  check(separate.id.startsWith('live-') && separate.id !== saved.id && separate.audioId !== saved.audioId,
+    '仅新建冲突可换号，使用独立原声');
+  await s.deleteRecording(separate.id);
+  await s.updateAnalysis({ ...saved, frames:newRec.frames });
   check((await s.loadRecording('live-5')).audioId === saved.audioId && (await s.getRecordingStorage()).audioCount === 3,
     '先存原声再存帧，不增加音频副本');
   const temp = await s.saveRecording({...newRec,id:'analysis',frames:[],audioBlob});
@@ -163,7 +172,7 @@ async function checkMigration() {
   const silent = await s.loadRecording('no-audio');
   check(!(await s.updateAnalysis(silent)).audioId,'无原声旧档可以更新曲线');
   // 任一步同步失败，事务内此前排队的请求也会被中止，不能留下未捕获的拒绝。
-  for (const [table, method] of [['recordings_audio','add'], ['recordings_meta','put'], ['recordings_frames','put']]) {
+  for (const [table, method] of [['recordings_audio','add'], ['recordings_meta','add'], ['recordings_frames','add']]) {
     const write = IDBObjectStore.prototype[method];
     IDBObjectStore.prototype[method] = function (...args) {
       if (this.name === table) throw new DOMException('空间不足', 'QuotaExceededError');

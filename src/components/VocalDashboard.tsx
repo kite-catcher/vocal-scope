@@ -1,3 +1,4 @@
+import type { SaveProfile } from '../storage/profileStore';
 import React, { useState } from 'react';
 import { ChevronDown, ChevronUp, Activity, Wind, Waves, Gauge } from 'lucide-react';
 import type { CalibrationProfile, PitchFrame, VibratoMetrics } from '../audio/types';
@@ -15,7 +16,7 @@ interface VocalDashboardProps {
     chestMaxMidi: number;
   };
   profile: CalibrationProfile;
-  onUpdateProfile: (profile: CalibrationProfile) => void;
+  onUpdateProfile: SaveProfile;
   onOpenCalibration: () => void;
   keyRoot: number;
   useSolfege: boolean;
@@ -114,10 +115,10 @@ export const VocalDashboard: React.FC<VocalDashboardProps> = ({
               step={1}
               value={Math.round((profile.registerBias ?? 0) * 100)}
               onChange={(e) =>
-                onUpdateProfile({
+                void onUpdateProfile({
                   ...profile,
                   registerBias: Number(e.target.value) / 100,
-                })
+                }, 'registerBias')
               }
               className="flex-1 cursor-pointer"
             />
