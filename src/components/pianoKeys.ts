@@ -38,9 +38,11 @@ export function timeGridStep(span: number, width: number) {
   return 10 * scale;
 }
 
-// 小屏以档案中心为准，初始每半音至少约 14 px，琴键首尾落在半音之间。
+// 小屏以档案中心为准，在保持琴键可读可点（每半音约 11 px）的前提下尽量一次展示 2–3 个八度，减少上下拖动。
 export function fitLiveKeyboard(low: number, high: number, height: number) {
-  const span = Math.max(12, Math.min(54, Math.floor(height / (height < 450 ? 14.5 : 12.5)), Math.round(high - low) + 8));
+  const perSemitone = height < 450 ? 11.2 : 11;
+  const maxByHeight = Math.max(18, Math.floor(height / perSemitone));
+  const span = Math.max(12, Math.min(54, maxByHeight, Math.round(high - low) + 8));
   const centered = Math.round((low + high - span + 1) / 2) - .5;
   const min = Math.max(28, Math.min(96 - span, centered));
   return { min, max: min + span };

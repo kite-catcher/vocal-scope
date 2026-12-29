@@ -398,8 +398,8 @@ button.text-slate-950.rounded-full { border-radius:99px }
   /* 简洁模式给底部导航和系统安全区留出空间。短屏仍可滚动，键名不会被无限压缩。 */
   .monitor:not(:has(.pro-settings)) {
     display:grid;
-    grid-template-rows:auto auto minmax(288px,1fr);
-    height:clamp(530px,calc(100dvh - 154px - env(safe-area-inset-top) - env(safe-area-inset-bottom)),900px);
+    grid-template-rows:auto auto minmax(310px,1fr);
+    height:clamp(472px,calc(100dvh - 144px - env(safe-area-inset-top) - env(safe-area-inset-bottom)),920px);
   }
   .monitor:has(.backing-body):not(:has(.pro-settings)) { height:auto }
   .monitor:not(:has(.pro-settings)) > .grid { grid-template-rows:minmax(0,1fr) }

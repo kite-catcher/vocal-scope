@@ -354,18 +354,40 @@ html, body, #root { background: #e6f2ff }
   .app-controls button { padding: 0 13px }
   .glass-tabs .app-tab { font-size: 13px; gap: 5px }
 }
+.roll-shell[data-expanded=true] {
+  display: block !important;
+  height: auto !important;
+}
+.roll-shell[data-expanded=true] .roll-stage {
+  flex: none !important;
+  height: clamp(480px, calc(100dvh - 225px - env(safe-area-inset-top) - env(safe-area-inset-bottom)), 840px) !important;
+}
+.monitor:has(.roll-shell[data-expanded=true]) {
+  height: auto !important;
+  display: block !important;
+}
+.monitor:has(.roll-shell[data-expanded=true]) .monitor-title .backing,
+.monitor:has(.roll-shell[data-expanded=true]) .meter-tune,
+.monitor:has(.roll-shell[data-expanded=true]) .meter-range,
+.monitor:has(.roll-shell[data-expanded=true]) .meter-caption,
+.monitor:has(.roll-shell[data-expanded=true]) .meter small { display: none }
+.monitor:has(.roll-shell[data-expanded=true]) .meter {
+  grid-template-columns: 1.2fr 1fr;
+  padding: 6px 0;
+  margin-bottom: 8px;
+}
+.monitor:has(.roll-shell[data-expanded=true]) .meter > div { padding: 2px 14px; border-top: 0 }
+.monitor:has(.roll-shell[data-expanded=true]) .meter-note strong { font-size: 24px }
+.monitor:has(.roll-shell[data-expanded=true]) .meter-register strong { font-size: 16px }
 @media(max-width:1023px) {
   :root { scroll-padding-top: calc(80px + env(safe-area-inset-top)) }
-  .app-bar { min-height: 72px }
-  .app-main { padding-block: 12px calc(100px + env(safe-area-inset-bottom)) }
+  .app-bar { min-height: 64px }
+  .app-main { padding-block: 10px calc(94px + env(safe-area-inset-bottom)) }
   .bottom-tabs .app-tab { gap: 2px; font-size: 12px }
-  .monitor-title { gap: 10px; margin-bottom: 12px }
+  .monitor-title { gap: 8px; margin-bottom: 8px }
   .monitor-title .backing { flex-basis: 100% }
   .monitor-tools button, .monitor-tools button:last-child { min-height: 44px }
-  .meter { margin-bottom: 14px }
-  .monitor:has(.pro-settings[data-open=false]):not(:has(.backing-body,.backing-alert)) .roll-stage {
-    height: clamp(190px, calc(100dvh - 651px - env(safe-area-inset-top) - env(safe-area-inset-bottom)), 510px);
-  }
+  .meter { margin-bottom: 10px }
 }
 @media(min-width:541px) and (max-width:1023px) {
   .monitor:not(:has(.pro-settings,.backing-body,.backing-alert)) {
@@ -387,50 +409,52 @@ html, body, #root { background: #e6f2ff }
   .vocal-app::before { background-size: 134% 100% }
 }
 @media(max-width:640px) {
-  .roll-tools { justify-content: space-between; padding: 6px 0; gap: 0; flex-wrap: wrap }
-  .roll-tools .chart-heading { flex: 0 0 100%; margin: 0; padding-left: 6px }
+  .roll-tools { justify-content: space-between; padding: 3px 0; gap: 0; flex-wrap: wrap }
+  .roll-tools .chart-heading { flex: 0 0 100%; margin: 0; padding-left: 6px; min-height: 36px }
+  .roll-tools .chart-heading h2 { font-size: 15.5px }
+  .roll-tools .chart-heading button { min-height: 36px }
   .roll-tools .chart-heading button span { display: inline }
-  .roll-tools>button { padding-inline: 6px }
-  .roll-tools>button[aria-pressed] { padding-inline: 9px }
+  .roll-tools>button { padding-inline: 5px; min-width: 40px }
+  .roll-tools>button[aria-pressed] { padding-inline: 8px }
   .roll-tools>button[aria-pressed] svg { display: none }
   .roll-idle { font-size: 12px; letter-spacing: 0 }
   .roll-idle::before { width: min(57vw,280px) }
   .meter, .pro-settings, .roll-shell, .practice .practice-panel, .app-main .rounded-2xl.bg-card,
   .app-main .bg-card\/70, .archive-list>.border-dashed { border-radius: 22px }
-  .roll-shell { padding: 0 7px 7px }
-  .roll-stage { border-radius: 15px }
-  .monitor-heading h1, .page-header h1, .practice-heading h1 { font-size: 24px }
+  .roll-shell { padding: 0 6px 6px }
+  .roll-stage { border-radius: 14px }
+  .monitor-heading h1, .page-header h1, .practice-heading h1 { font-size: 22px }
   .monitor-heading { min-width: 0; gap: 0 }
   .monitor-tools button, .monitor-tools button:last-child { padding-inline: 9px; font-size: 13px }
-  .monitor-title { gap: 8px 0; margin-bottom: 10px }
+  .monitor-title { gap: 6px 0; margin-bottom: 6px }
   .app-controls { gap: 8px }
   .app-controls button { padding-inline: 12px; font-size: 13px }
-  .monitor-title .backing { padding-inline: 13px }
+  .monitor-title .backing { padding-inline: 12px }
   .monitor-title .backing:has(.backing-body,.backing-alert) { border-radius: 21px }
   .backing .backing-toggle { min-height: 44px }
-  .app-brand img { height: 36px; width: 36px; border-radius: 10px }
+  .app-brand img { height: 34px; width: 34px; border-radius: 10px }
   .app-brand { gap: 8px }
-  .app-brand strong { font-size: 17px }
+  .app-brand strong { font-size: 16.5px }
   .engine { font-size: 10.5px }
   .engine::before { width: 6px; height: 6px; margin-right: 5px }
   .backing-body, .mix-controls { padding-inline: 0 }
   .practice-heading ol { padding: 4px }
 }
 @media(max-width:540px) {
-  .app-main { padding-top: 6px }
-  .app-bar { min-height: 67px }
-  .meter { padding: 2px 0; margin-bottom: 11px; gap: 0 }
-  .meter>div { padding: 10px 13px }
-  .meter-caption { margin-bottom: 4px; font-size: 12px; gap: 4px }
-  .meter-caption svg { width: 13px; height: 13px }
+  .app-main { padding-top: 4px }
+  .app-bar { min-height: 58px }
+  .meter { padding: 2px 0; margin-bottom: 6px; gap: 0 }
+  .meter>div { padding: 6px 12px }
+  .meter-caption { margin-bottom: 2px; font-size: 11.5px; gap: 4px }
+  .meter-caption svg { width: 12px; height: 12px }
   .meter-caption span { font-size: 11px; letter-spacing: -.04em }
-  .meter-note strong { font-size: 31px }
+  .meter-note strong { font-size: 28px }
   .meter-note>div:last-child { gap: 6px }
   .meter-note b { font-size: 13px }
   .meter-tune b, .meter-tune[data-idle=true] b { font-size: 13px }
-  .tuning-ruler { height: 26px; margin: 2px 4px }
+  .tuning-ruler { height: 20px; margin: 1px 4px }
   .monitor:not(:has(.pro-settings)) {
-    height: clamp(492px, calc(100dvh - 163px - env(safe-area-inset-top) - env(safe-area-inset-bottom)), 900px);
+    height: clamp(472px, calc(100dvh - 144px - env(safe-area-inset-top) - env(safe-area-inset-bottom)), 920px);
   }
   .monitor:has(.backing-body,.backing-alert):not(:has(.pro-settings)) { height: auto }
 }

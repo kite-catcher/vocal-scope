@@ -2,7 +2,7 @@ import { registerLabel } from '../audio/dsp/registerClassifier';
 import { frameAt } from '../audio/session';
 import { firstVisible, type ReferenceMelody } from '../audio/referenceMelody';
 import React, { useEffect, useRef, useState } from 'react';
-import { AudioLines, Crosshair, Trash2, ZoomIn, ZoomOut, Radio, X } from 'lucide-react';
+import { AudioLines, Crosshair, Maximize2, Minimize2, Trash2, ZoomIn, ZoomOut, Radio, X } from 'lucide-react';
 import type { CalibrationProfile, PitchFrame } from '../audio/types';
 import { REGISTER_META } from '../audio/types';
 import { isBlackKey, midiToNoteInfo } from '../audio/musicTheory';
@@ -80,6 +80,7 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
   });
 
   const [followLiveUI, setFollowLiveUI] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const [selectedFrame, setSelectedFrame] = useState<PitchFrame | null>(null);
 
   const paint = useRef<() => void>(() => {});
@@ -108,6 +109,8 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
     startMidiMax: number;
     moved: boolean;
     pinchStartDist: number;
+    pinchStartDx: number;
+    pinchStartDy: number;
     pinchStartTimeSpan: number;
   } | null>(null);
 
@@ -183,10 +186,16 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
     v.manualPitch = true;
     const center = (v.midiMin + v.midiMax) * 0.5;
     const height = canvasRef.current?.clientHeight ?? 360;
-    const span = Math.max(12, Math.min(54, height / 6.5, (v.midiMax - v.midiMin) * factor));
+    const maxSpan = Math.min(54, Math.max(36, height / 6.5));
+    const span = Math.max(12, Math.min(maxSpan, (v.midiMax - v.midiMin) * factor));
     v.midiMin = Math.max(reference ? 0 : 28, Math.min((reference ? 127 : 96) - span, center - span * 0.5));
     v.midiMax = v.midiMin + span;
     paint.current();
+  };
+
+  const toggleExpanded = () => {
+    viewRef.current.fitHeight = 0;
+    setExpanded(v => !v);
   };
 
   useEffect(() => {
@@ -730,7 +739,9 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
 
     const pts = Array.from(pointersRef.current.values());
     if (pts.length === 2) {
-      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const dx = Math.abs(pts[0].x - pts[1].x);
+      const dy = Math.abs(pts[0].y - pts[1].y);
+      const dist = Math.hypot(dx, dy);
       dragStateRef.current = {
         startX: lx,
         startY: ly,
@@ -739,6 +750,8 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
         startMidiMax: viewRef.current.midiMax,
         moved: true,
         pinchStartDist: Math.max(10, dist),
+        pinchStartDx: dx,
+        pinchStartDy: dy,
         pinchStartTimeSpan: viewRef.current.timeSpanSec,
       };
     } else {
@@ -750,6 +763,8 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
         startMidiMax: viewRef.current.midiMax,
         moved: false,
         pinchStartDist: 0,
+        pinchStartDx: 0,
+        pinchStartDy: 0,
         pinchStartTimeSpan: viewRef.current.timeSpanSec,
       };
     }
@@ -764,7 +779,22 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
     const pts = Array.from(pointersRef.current.values());
 
     if (pts.length === 2 && ds.pinchStartDist > 0) {
-      const dist = Math.max(10, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
+      const pdx = Math.abs(pts[0].x - pts[1].x);
+      const pdy = Math.abs(pts[0].y - pts[1].y);
+      const dist = Math.max(10, Math.hypot(pdx, pdy));
+      // 纵向双指捏合/张开缩放音高跨度，其余方向缩放时间轴
+      if (ds.pinchStartDy >= 20 && ds.pinchStartDy > ds.pinchStartDx * 1.25 && pdy >= 10) {
+        const v = viewRef.current;
+        v.manualPitch = true;
+        const startSpan = ds.startMidiMax - ds.startMidiMin;
+        const center = (ds.startMidiMin + ds.startMidiMax) * 0.5;
+        const maxSpan = Math.min(54, Math.max(36, rect.height / 6.5));
+        const nextSpan = Math.max(12, Math.min(maxSpan, startSpan * (ds.pinchStartDy / pdy)));
+        v.midiMin = Math.max(reference ? 0 : 28, Math.min((reference ? 127 : 96) - nextSpan, center - nextSpan * 0.5));
+        v.midiMax = v.midiMin + nextSpan;
+        paint.current();
+        return;
+      }
       const scale = ds.pinchStartDist / dist;
       viewRef.current.timeSpanSec = Math.max(2.5, Math.min(maxTimeSpanSec, ds.pinchStartTimeSpan * scale));
       setFollow(false);
@@ -825,7 +855,7 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
   };
 
   return (
-    <div className="roll-shell">
+    <div className="roll-shell" data-expanded={expanded}>
       <div className="roll-tools flex items-center justify-end gap-1">
         {onClear && <div className="chart-heading">
           <h2><AudioLines size={20} aria-hidden/>音高曲线</h2>
@@ -865,12 +895,23 @@ export const PitchRollCanvas: React.FC<PitchRollCanvasProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => handleZoomPitch(1.2)}
+          onClick={() => handleZoomPitch(1.25)}
           title="拉宽音高范围"
           aria-label="拉宽音高范围"
           className="cursor-pointer rounded-lg px-1.5 py-1 text-xs font-mono text-muted transition hover:bg-overlay hover:text-foreground"
         >
           音高-
+        </button>
+        <button
+          type="button"
+          onClick={toggleExpanded}
+          aria-pressed={expanded}
+          title={expanded ? '还原画布高度' : '放大画布高度'}
+          aria-label={expanded ? '还原画布高度' : '放大画布高度'}
+          className="roll-expand cursor-pointer flex items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-medium text-muted transition hover:bg-overlay hover:text-foreground"
+        >
+          {expanded ? <Minimize2 className="h-3.5 w-3.5" aria-hidden /> : <Maximize2 className="h-3.5 w-3.5" aria-hidden />}
+          <span>{expanded ? '还原' : '大画布'}</span>
         </button>
         {playheadSec !== null && (
           <button

@@ -33,10 +33,14 @@ it('三分钟录音总览在小屏上也保持足够的时间标签间距', () =
   }
 });
 
-it('手机上首次显示的琴键足够高，桌面保留档案跨度', () => {
+it('手机上一次至少显示两个完整八度且琴键可读，桌面保留档案跨度', () => {
+  const compact = fitLiveKeyboard(43, 76, 280);
   const mobile = fitLiveKeyboard(43, 76, 360);
   const desktop = fitLiveKeyboard(43, 76, 522);
-  expect(360 / (mobile.max - mobile.min)).toBeGreaterThanOrEqual(14);
+  expect(compact.max - compact.min).toBeGreaterThanOrEqual(24);
+  expect(280 / (compact.max - compact.min)).toBeGreaterThanOrEqual(10);
+  expect(mobile.max - mobile.min).toBeGreaterThanOrEqual(30);
+  expect(360 / (mobile.max - mobile.min)).toBeGreaterThanOrEqual(10);
   expect(desktop.min).toBeLessThanOrEqual(40);
   expect(desktop.max).toBeGreaterThanOrEqual(79);
 });

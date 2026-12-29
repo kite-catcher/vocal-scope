@@ -702,7 +702,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
               loopRange={loopRange}
               maxTimeSpanSec={Math.max(60, activeRec.durationSec + 2)}
               overviewSignal={overviewSignal}
-              heightClass="h-[360px] sm:h-[430px]"
+              heightClass="h-[clamp(420px,56dvh,580px)] sm:h-[480px]"
             />
 
             {/* 全曲缩略声区导览条 */}

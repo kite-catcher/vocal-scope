@@ -330,7 +330,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
             a4Hz={settings.a4Hz}
             showHarmonics={!!settings.professional && settings.showHarmonics}
             followSignal={clearSignal}
-            heightClass="h-[clamp(360px,calc(100dvh-469px),540px)] sm:h-[500px] lg:h-[clamp(356px,calc(100dvh-422px),705px)]"
+            heightClass="h-[clamp(420px,56dvh,560px)] sm:h-[500px] lg:h-[clamp(400px,calc(100dvh-390px),720px)]"
           />
         </div>
         {settings.professional ? <div className="lg:col-span-4 xl:col-span-3">
