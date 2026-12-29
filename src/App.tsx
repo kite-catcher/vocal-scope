@@ -29,8 +29,8 @@ import type { PlaybackAnchor } from './audio/trackTime';
 import { BackingPanel } from './components/BackingPanel';
 import { StableRange } from './audio/dsp/stableRange';
 import { VibratoAnalyzer } from './audio/dsp/vibratoAnalyzer';
-import { loadProfiles, loadSettings, PROFILES_KEY, ProfileConflict, readProfiles, saveProfile,
-  saveSettings, type ProfileControl, type SaveProfile } from './storage/profileStore';
+import { loadProfiles, loadSettings, PROFILES_KEY, ProfileConflict, ProfileSyncError, readProfiles, saveProfile,
+  saveSettings, type ProfileControl } from './storage/profileStore';
 import {
   exportRecordingBackup, exportRecordingCsv, exportRecordingWav, getRecordingStorage, listRecordings,
   restoreRecordingBackup, createRecording, newRecordingId, summarizeFrames, updateAnalysis, type RecordingMeta, type RecordingStorage,
@@ -60,9 +60,12 @@ export const App: React.FC = () => {
   const stopReview = useRef<(() => void) | null>(null);
   const [practice, setPractice] = useState<PracticeSnapshot>();
   const [profiles, setProfiles] = useState<CalibrationProfile[]>(() => loadProfiles());
-  const [profileDraft, setProfileDraft] = useState<{
+  const [pendingProfiles, setPendingProfiles] = useState(0);
+  const [profileDrafts, setProfileDrafts] = useState<{
     edit:CalibrationProfile; base:CalibrationProfile; control?:ProfileControl; message:string;
-  } | null>(null);
+    mismatch?:ProfileSyncError['mismatch'];
+  }[]>([]);
+  const profileDraft = profileDrafts[0];
   const [settings, setSettings] = useState<UserSettings>(() => loadSettings());
   const [recordings, setRecordings] = useState<RecordingMeta[]>([]);
   const [storage, setStorage] = useState<RecordingStorage>();
@@ -126,7 +129,7 @@ export const App: React.FC = () => {
   const exportTake = (rec: RecordingMeta | PracticeRecording, format: 'csv' | 'wav') =>
     runFileTask('正在导出文件', () => format === 'csv' ? exportRecordingCsv(rec) : exportRecordingWav(rec));
   // 录制到首份 WAV 提交期间共用监听器，提交后的离线分析可以安全中断。
-  const needsGuard = isRecording || !!unsaved || !!profileDraft || (saving && saveProgress === null);
+  const needsGuard = isRecording || !!unsaved || !!profileDraft || pendingProfiles > 0 || (saving && saveProgress === null);
   useEffect(() => {
     if (!needsGuard) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
@@ -372,28 +375,38 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('storage',sync);
   }, []);
 
-  const handleSaveProfile: SaveProfile = async (edit,control,base=profiles.find(p=>p.id===edit.id)) => {
+  const handleSaveProfile = async (edit:CalibrationProfile, control?:ProfileControl,
+    base=profiles.find(p=>p.id===edit.id), confirmed?:ProfileSyncError['mismatch']) => {
     if (!base) {
       setErrorBanner('找不到原校准档案，请重新选择声部。');
       return false;
     }
+    setPendingProfiles(n => n + 1);
+    const matches = (d:typeof profileDraft) => d.base.id===base.id && d.control===control;
     try {
-      const next = await saveProfile(base, edit, control);
+      const next = await saveProfile(base, edit, control, confirmed);
       setProfiles(next);
-      setProfileDraft(d => d?.base.id===base.id && d.control===control ? null : d);
+      setProfileDrafts(drafts => drafts.some(matches) ? drafts.filter(d => !matches(d)) : drafts);
     } catch (error) {
-      const message = error instanceof ProfileConflict ? error.message :
+      const message = error instanceof ProfileConflict || error instanceof ProfileSyncError ? error.message :
         '校准档案未保存。请检查可用空间或浏览器存储权限后重试。';
-      setProfileDraft({edit,base,control,message});
-      if (error instanceof ProfileConflict) setProfiles(loadProfiles());
+      const mismatch = error instanceof ProfileSyncError ? error.mismatch : undefined;
+      const draft = {edit,base,control,message,mismatch};
+      setProfileDrafts(drafts => drafts.some(matches)
+        ? drafts.map(d => matches(d) ? draft : d)
+        : [...drafts, draft]);
+      if (error instanceof ProfileConflict || mismatch) setProfiles(loadProfiles());
       return false;
+    } finally {
+      setPendingProfiles(n => n - 1);
     }
     return true;
   };
 
   const retryProfile = () => {
     if (!profileDraft) return;
-    const { edit, base, control } = profileDraft;
+    const { edit, base, control, mismatch } = profileDraft;
+    if (mismatch && !window.confirm('本机档案与上次保存记录不一致。请关闭其他编辑页并核对各声部。确定以当前档案为准，合并本次修改吗？')) return;
     const latest = profiles.find(p=>p.id===base.id);
     if (latest && control && control!=='reset' && latest[control]!==base[control]) {
       if (!window.confirm('其他页面已修改此项。确定用本页的微调覆盖当前值吗？')) return;
@@ -402,8 +415,8 @@ export const App: React.FC = () => {
         next.passaggioSource='manual';
         next.slideCenters=undefined;
       }
-      void handleSaveProfile(next,control,latest);
-    } else void handleSaveProfile(edit,control,base);
+      void handleSaveProfile(next,control,latest,mismatch);
+    } else void handleSaveProfile(edit,control,base,mismatch);
   };
 
   const handleClearCanvas = useCallback(() => {
@@ -707,7 +720,7 @@ export const App: React.FC = () => {
           本机可用空间不足，录音可能无法保存。请前往「存档与复盘」备份并清理旧录音。
         </p>
       )}
-      {needRefresh && !isRecording && !saving && !unsaved && !profileDraft && !exporting && (
+      {needRefresh && !isRecording && !saving && !unsaved && !profileDraft && !pendingProfiles && !exporting && (
         <div className="mx-auto mt-2.5 w-full max-w-[1600px] px-3 sm:px-5">
           <div className="flex items-center justify-between gap-3 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-xs text-sky-200">
             <div className="flex items-center gap-2">
@@ -753,9 +766,9 @@ export const App: React.FC = () => {
       {/* 错误或降级提示条 */}
       {profileDraft && (
         <div role="alert" className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center gap-3 px-4 text-sm">
-          <span>{profileDraft.base.name} · {profileDraft.message} 已暂存本次修改。</span>
-          <button type="button" className="min-h-11 text-brand" onClick={retryProfile}>重试保存</button>
-          <button type="button" className="min-h-11" onClick={()=>setProfileDraft(null)}>放弃修改</button>
+          <span>{profileDraft.base.name} · {profileDraft.message} 已暂存本次修改。{profileDrafts.length>1 && `共 ${profileDrafts.length} 项待处理。`}</span>
+          <button type="button" className="min-h-11 text-brand" disabled={pendingProfiles>0} onClick={retryProfile}>重试保存</button>
+          <button type="button" className="min-h-11" disabled={pendingProfiles>0} onClick={()=>setProfileDrafts(drafts=>drafts.slice(1))}>放弃修改</button>
         </div>
       )}
       {(errorBanner || engineWarning) && (

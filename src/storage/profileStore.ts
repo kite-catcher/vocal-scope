@@ -1,4 +1,4 @@
-import { openDB } from 'idb';
+import { openDB, type DBSchema } from 'idb';
 import type { CalibrationProfile, UserSettings } from '../audio/types';
 import {
   DEFAULT_CALIBRATION_PROFILES,
@@ -26,7 +26,10 @@ function defaults() {
 
 // 首次打开可显示预设。写入时必须能读到实际内容，解析失败不能回写预设。
 export function readProfiles(): CalibrationProfile[] {
-  const raw = localStorage.getItem(PROFILES_KEY);
+  return parseProfiles(localStorage.getItem(PROFILES_KEY));
+}
+
+function parseProfiles(raw:string | null):CalibrationProfile[] {
   if (raw === null) return defaults();
   const parsed = JSON.parse(raw);
   if (!Array.isArray(parsed) || !parsed.length || parsed.some(p => !p?.id || !p.chestRef || !p.falsettoRef)
@@ -73,10 +76,12 @@ function mergeReferences(result:CalibrationProfile, base:CalibrationProfile, edi
   Object.assign(result, top, {paired:true, calibrated:true, otherPairs:[...current.values()].filter(p=>p!==top)});
 }
 
-const lastSlider = new WeakMap<CalibrationProfile, Partial<CalibrationProfile>>();
+type Slider = Exclude<ProfileControl,'reset'>;
+const lastSlider = new WeakMap<CalibrationProfile, Map<Slider,{value:number | undefined}>>();
 function mergeProfile(current:CalibrationProfile, base:CalibrationProfile, edit:CalibrationProfile, control?:ProfileControl) {
   if (control === 'reset') {
-    if (!same(current,base)) throw new ProfileConflict();
+    // 原键已写入但校验事务被中止时，允许同一目标重试，仍须通过摘要核对。
+    if (!same(current,base) && !same(current,edit)) throw new ProfileConflict();
     return edit;
   }
   const result = {...current};
@@ -85,11 +90,10 @@ function mergeProfile(current:CalibrationProfile, base:CalibrationProfile, edit:
   for (const key of referenceKeys) keys.delete(key);
   keys.delete('id');
   keys.delete('updatedAt');
-  const previous = lastSlider.get(base);
+  const previous = control && lastSlider.get(base)?.get(control);
   for (const key of keys) {
     if (key!==control && same(base[key],edit[key])) continue;
-    // 同一渲染周期的连续滑动可能共享基值，只承认本页已提交的上一个值。
-    const expected = key===control && previous && key in previous ? previous[key] : base[key];
+    const expected = key===control && previous ? previous.value : base[key];
     if (!same(current[key],expected) && !same(current[key],edit[key])) throw new ProfileConflict();
     Object.assign(result, {[key]:edit[key]});
   }
@@ -98,31 +102,109 @@ function mergeProfile(current:CalibrationProfile, base:CalibrationProfile, edit:
   return result;
 }
 
-async function withProfileLock<T>(work:()=>T):Promise<T> {
-  if (navigator.locks) return navigator.locks.request('vocalscope-profile-writer', work);
-  // 不支持 Web Locks 的 WebView 使用同源读写事务排队，不迁移档案或改动录音库。
-  const db = await openDB('vocalscope-profile-lock', 1, {upgrade:db=>{db.createObjectStore('writer');}});
+interface ProfileLockDB extends DBSchema {
+  writer: {key:string; value:string};
+}
+
+export class ProfileSyncError extends Error {
+  constructor(readonly mismatch?: {observed:string; expected:string}) {
+    super('校准档案尚未同步，请关闭其他编辑页并核对当前档案后重试。');
+  }
+}
+
+async function digest(raw:string) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+  return Array.from(new Uint8Array(bytes), n=>n.toString(16).padStart(2,'0')).join('');
+}
+
+// 只在确实收到不同内容时重新合并。超时只报错，绝不凭等待时间判定已同步。
+function waitForChange(raw:string | null, mismatch:ProfileSyncError['mismatch']) {
+  return new Promise<void>((resolve, reject) => {
+    const cleanup = () => {
+      window.removeEventListener('storage', check);
+      window.clearTimeout(timer);
+    };
+    const check = () => {
+      try {
+        if (localStorage.getItem(PROFILES_KEY) === raw) return;
+        cleanup();
+        resolve();
+      } catch (error) { cleanup(); reject(error); }
+    };
+    const timer = window.setTimeout(() => { cleanup(); reject(new ProfileSyncError(mismatch)); }, 2000);
+    window.addEventListener('storage', check);
+    check();
+  });
+}
+
+// 锁授予和 localStorage 跨进程通知并不同步。两条路径共用 writer 事务，
+// 仅保留最后一次写入的摘要。旧档首次保存没有摘要，仍需校验原档及编辑基值。
+async function commitProfile(base:CalibrationProfile, edit:CalibrationProfile, control?:ProfileControl,
+    confirmed?:ProfileSyncError['mismatch']) {
+  const db = await openDB<ProfileLockDB>('vocalscope-profile-lock', 1, {
+    upgrade:db=>{db.createObjectStore('writer');},
+  });
   try {
-    const tx = db.transaction('writer','readwrite');
-    const [result] = await Promise.all([tx.store.get('lock').then(work), tx.done]);
-    return result;
+    for (;;) {
+      const raw = localStorage.getItem(PROFILES_KEY);
+      const latest = parseProfiles(raw);
+      const index = latest.findIndex(p=>p.id===base.id);
+      if (index<0 || base.id!==edit.id) throw new ProfileConflict();
+      const merged = mergeProfile(latest[index],base,edit,control);
+      latest[index] = merged;
+      const next = JSON.stringify(latest);
+      // Web Crypto 会让空闲的 IDB 事务自动提交，所以要在创建事务前算完摘要。
+      const [before, after] = await Promise.all([raw === null ? null : digest(raw), digest(next)]);
+      const tx = db.transaction('writer','readwrite');
+      let mismatch:ProfileSyncError['mismatch'];
+      const write = async () => {
+        const last = await tx.store.get(PROFILES_KEY);
+        if (localStorage.getItem(PROFILES_KEY) !== raw) return false;
+        if (last !== undefined && last !== before) {
+          // 旧版只写原键。明确核对后仅允许匹配这一对摘要的重试，不放行缺失的原档。
+          if (!confirmed || confirmed.expected !== last || confirmed.observed !== before) {
+            if (before && typeof last === 'string') mismatch = {observed:before, expected:last};
+            return false;
+          }
+        }
+        await tx.store.put(after, PROFILES_KEY);
+        try {
+          if (localStorage.getItem(PROFILES_KEY) !== raw) throw new ProfileSyncError();
+          localStorage.setItem(PROFILES_KEY, next);
+        } catch (error) {
+          tx.abort();
+          throw error;
+        }
+        return true;
+      };
+      const [written] = await Promise.all([write(), tx.done]);
+      if (!written) {
+        await waitForChange(raw, mismatch);
+        continue;
+      }
+      if (control && control!=='reset') {
+        // 拖动期间可能已渲染第一笔的结果，第二笔还在排队。只让本页该滑块
+        // 返回的快照共享已提交的进度，外页重读的对象仍须按自己的基值核对。
+        const sliders = lastSlider.get(base) ?? new Map<Slider,{value:number | undefined}>();
+        const progress = sliders.get(control) ?? {value:undefined};
+        progress.value = merged[control];
+        sliders.set(control,progress);
+        lastSlider.set(base,sliders);
+        lastSlider.set(merged,new Map([[control,progress]]));
+      }
+      return latest;
+    }
   } finally { db.close(); }
 }
 
 let tail = Promise.resolve();
-export function saveProfile(base:CalibrationProfile, edit:CalibrationProfile, control?:ProfileControl) {
-  const operation = tail.then(()=>withProfileLock(()=>{
-    const latest = readProfiles();
-    const index = latest.findIndex(p=>p.id===base.id);
-    if (index<0 || base.id!==edit.id) throw new ProfileConflict();
-    const merged = mergeProfile(latest[index],base,edit,control);
-    latest[index] = merged;
-    saveProfiles(latest);
-    if (control && control!=='reset') {
-      lastSlider.set(base, {...lastSlider.get(base), [control]:merged[control]});
-    }
-    return latest;
-  }));
+export function saveProfile(base:CalibrationProfile, edit:CalibrationProfile, control?:ProfileControl,
+    confirmed?:ProfileSyncError['mismatch']) {
+  const write = () => commitProfile(base,edit,control,confirmed);
+  const operation = tail.then(async () => {
+    if (navigator.locks) return await navigator.locks.request('vocalscope-profile-writer', write);
+    return write();
+  });
   tail = operation.then(()=>undefined,()=>undefined);
   return operation;
 }
