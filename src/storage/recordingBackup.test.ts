@@ -83,4 +83,87 @@ describe('录音备份格式', () => {
     item.meta.frameCount = 2;
     await expect(decodeBackup(await encodeBackup(snapshot))).rejects.toThrow('曲线');
   });
+
+  it('同时保留两个不同长度原声与共享原声，且各条独立不串音', async () => {
+    const { snapshot, frame } = fixture();
+    const secondFrame = { ...frame, timeSec: .032 };
+    const framesA = new Blob([JSON.stringify([frame])]);
+    const framesB = new Blob([JSON.stringify([frame, secondFrame])]);
+    const shortWav = new Uint8Array([82, 73, 70, 70, 1, 2, 3, 4]);
+    const longWav = Uint8Array.from({ length: 1024 }, (_, i) => (i * 37 + 11) & 0xff);
+    const base = snapshot.records[0].meta;
+    const multi: Snapshot = {
+      records: [
+        { meta: { ...base, id: 'r1', audioId: 'a-shared', frameCount: 1, frameBytes: framesA.size, audioBytes: shortWav.byteLength }, frames: framesA },
+        { meta: { ...base, id: 'r2', audioId: 'a-shared', frameCount: 1, frameBytes: framesA.size, audioBytes: shortWav.byteLength }, frames: framesA },
+        { meta: { ...base, id: 'r3', audioId: 'a-long', frameCount: 2, frameBytes: framesB.size, audioBytes: longWav.byteLength }, frames: framesB },
+      ],
+      audio: new Map([
+        ['a-shared', new Blob([shortWav], { type: 'audio/wav' })],
+        ['a-long', new Blob([longWav], { type: 'audio/wav' })],
+      ]),
+    };
+    const file = new File([await encodeBackup(multi)], 'multi.vsbackup');
+    const result = await decodeBackup(file);
+    expect(result.records.map(r => r.meta.id)).toEqual(['r1', 'r2', 'r3']);
+    expect(result.audio.size).toBe(2);
+    expect(new Uint8Array(await result.audio.get('a-shared')!.arrayBuffer())).toEqual(shortWav);
+    expect(new Uint8Array(await result.audio.get('a-long')!.arrayBuffer())).toEqual(longWav);
+    expect(JSON.parse(await result.records[2].frames.text())).toHaveLength(2);
+  });
+
+  it('跨 4 MiB 分块边界的原声经 File 和 Blob 恢复后逐字节一致', async () => {
+    const { snapshot } = fixture();
+    const boundary = 4 * 1024 * 1024;
+    const big = new Uint8Array(boundary + 25000);
+    for (let i = 0; i < big.length; i += 4093) big[i] = (i * 17 + 5) & 0xff;
+    big[0] = 0x52;
+    big[boundary - 1] = 0xaa;
+    big[boundary] = 0x55;
+    big[big.length - 1] = 0x7f;
+    const base = snapshot.records[0].meta;
+    const largeSnapshot: Snapshot = {
+      records: [{ meta: { ...base, id: 'big-1', audioId: 'big-audio', audioBytes: big.byteLength }, frames: snapshot.records[0].frames }],
+      audio: new Map([['big-audio', new Blob([big], { type: 'audio/wav' })]]),
+    };
+    const encoded = await encodeBackup(largeSnapshot);
+    for (const input of [encoded, new File([encoded], 'big.vsbackup')]) {
+      const restored = await decodeBackup(input);
+      const out = new Uint8Array(await restored.audio.get('big-audio')!.arrayBuffer());
+      expect(out.byteLength).toBe(big.byteLength);
+      expect(out[0]).toBe(0x52);
+      expect(out[boundary - 1]).toBe(0xaa);
+      expect(out[boundary]).toBe(0x55);
+      expect(out[out.length - 1]).toBe(0x7f);
+      expect(Buffer.compare(out, big)).toBe(0);
+    }
+  });
+
+  it('拒绝空原声块、空曲线块及截断的备份载荷', async () => {
+    const { snapshot } = fixture();
+    const encoded = await encodeBackup(snapshot);
+    await expect(decodeBackup(encoded.slice(0, encoded.size - 1))).rejects.toThrow('校验失败');
+    await expect(decodeBackup(encoded.slice(0, 12))).rejects.toThrow('无法识别');
+
+    // 空原声块（0 字节）即使校验和正确也必须拒绝
+    const emptyAudioSnap: Snapshot = {
+      records: [{ meta: { ...snapshot.records[0].meta, audioBytes: 0 }, frames: snapshot.records[0].frames }],
+      audio: new Map([['shared', new Blob([])]]),
+    };
+    await expect(decodeBackup(await encodeBackup(emptyAudioSnap))).rejects.toThrow('原声目录损坏');
+
+    // 空曲线块（0 字节）拒绝
+    const emptyFramesSnap: Snapshot = {
+      records: [{ meta: { ...snapshot.records[0].meta, frameCount: 0, frameBytes: 0 }, frames: new Blob([]) }],
+      audio: snapshot.audio,
+    };
+    await expect(decodeBackup(await encodeBackup(emptyFramesSnap))).rejects.toThrow('存档数据');
+
+    // 清单声明长度超过实际载荷长度（截断）
+    const truncatedMetaSnap: Snapshot = {
+      records: [{ meta: { ...snapshot.records[0].meta, frameBytes: snapshot.records[0].frames.size + 100 }, frames: snapshot.records[0].frames }],
+      audio: snapshot.audio,
+    };
+    await expect(decodeBackup(await encodeBackup(truncatedMetaSnap))).rejects.toThrow('截断');
+  });
 });

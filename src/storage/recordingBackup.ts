@@ -15,7 +15,7 @@ const chunkBytes = 4 * 1024 * 1024;
 const checksumBytes = 32;
 const maxIndexBytes = 32 * 1024 * 1024;
 
-async function checksum(file: Blob, detached?: Blob[]) {
+async function checksum(file: Blob, detached?: (Blob | undefined)[]) {
   if (!crypto.subtle) throw new Error('请在本机应用、localhost 或 HTTPS 页面上使用录音备份。');
   // 只读取一块。对各块 SHA-256 的顺序拼接再做校验，不把所有 WAV 转为字符串。
   const hashes = new Uint8Array(checksumBytes * Math.ceil(file.size / chunkBytes));
@@ -119,24 +119,45 @@ export async function decodeBackup(file: Blob): Promise<Snapshot> {
   const indexSize = new DataView(await file.slice(magic.length, headerSize).arrayBuffer()).getUint32(0);
   if (indexSize > maxIndexBytes || headerSize + indexSize > payload.size) throw new Error('备份目录损坏');
   const trailer = new Uint8Array(await file.slice(-checksumBytes).arrayBuffer());
-  // Android SAF 返回的 File 切片能读取，但部分 WebView 将其直接写库会报 InvalidBlob。
-  // 校验时逐块保留独立字节，避免引用外部文件。仅用 new Blob([外部切片]) 仍会共享底层句柄。
-  const detached: Blob[] | undefined = file instanceof File ? [] : undefined;
+  // Android SAF 返回的 File 切片能读取，但部分 WebView 将其直接写库会报 InvalidBlob；
+  // Windows/iOS WebKit 重开后也可能把入库切片读成整份备份。校验时按块留存并在消费后释放，
+  // 每个条目用独立字节重建，兼顾脱离外部句柄与大备份内存峰值。
+  const detached: (Blob | undefined)[] | undefined = file instanceof File ? [] : undefined;
   if (!(await checksum(payload, detached)).every((v, i) => v === trailer[i])) {
     throw new Error('备份校验失败，请选择完整且未改动的备份文件');
   }
-  const contents = detached ? new Blob(detached) : payload;
-  let offset = headerSize + indexSize;
-  const manifest = await json(contents.slice(headerSize, offset));
+  let offset = headerSize;
+  const read = async (size: number, mime: string) => {
+    const targetEnd = offset + size;
+    if (targetEnd > payload.size) throw new Error('备份内容已截断');
+    const parts: Blob[] = [];
+    for (let p = offset; p < targetEnd; ) {
+      let end: number;
+      let bytes: ArrayBuffer;
+      if (detached) {
+        const idx = Math.floor(p / chunkBytes);
+        const blockStart = idx * chunkBytes;
+        const blockEnd = Math.min(blockStart + chunkBytes, payload.size);
+        end = Math.min(blockEnd, targetEnd);
+        const block = detached[idx];
+        if (!block) throw new Error('备份数据读取失败');
+        bytes = await block.slice(p - blockStart, end - blockStart).arrayBuffer();
+        if (end >= blockEnd) detached[idx] = undefined;
+      } else {
+        end = Math.min(p + chunkBytes, targetEnd);
+        bytes = await payload.slice(p, end).arrayBuffer();
+      }
+      if (bytes.byteLength !== end - p) throw new Error('备份数据长度异常');
+      parts.push(new Blob([bytes]));
+      p = end;
+    }
+    offset = targetEnd;
+    return new Blob(parts, { type: mime });
+  };
+  const manifest = await json(await read(indexSize, 'application/json'));
   if (!object(manifest) || !Array.isArray(manifest.records) || !manifest.records.length || !Array.isArray(manifest.audio)) {
     throw new Error('备份目录不完整');
   }
-  const read = (size: number, mime: string) => {
-    if (offset + size > payload.size) throw new Error('备份内容已截断');
-    const chunk = contents.slice(offset, offset + size, mime);
-    offset += size;
-    return chunk;
-  };
   const ids = new Set<string>();
   const records: Snapshot['records'] = [];
   const audio = new Map<string, Blob>();
@@ -144,7 +165,7 @@ export async function decodeBackup(file: Blob): Promise<Snapshot> {
   for (const meta of manifest.records) {
     if (!validMeta(meta) || ids.has(meta.id)) throw new Error('存档信息损坏或重复');
     ids.add(meta.id);
-    const frames = read(meta.frameBytes, 'application/json');
+    const frames = await read(meta.frameBytes, 'application/json');
     const rows = await json(frames);
     if (!Array.isArray(rows) || rows.length !== meta.frameCount || !rows.every(validFrame)) {
       throw new Error('备份中的曲线不完整');
@@ -154,8 +175,8 @@ export async function decodeBackup(file: Blob): Promise<Snapshot> {
   }
   for (const item of manifest.audio) {
     if (!object(item) || typeof item.id !== 'string' || !referenced.has(item.id) ||
-        audio.has(item.id) || !byteCount(item.bytes)) throw new Error('备份中的原声目录损坏');
-    audio.set(item.id, read(item.bytes, 'audio/wav'));
+        audio.has(item.id) || !byteCount(item.bytes) || item.bytes === 0) throw new Error('备份中的原声目录损坏');
+    audio.set(item.id, await read(item.bytes, 'audio/wav'));
   }
   if (offset !== payload.size || records.some(({meta}) =>
       meta.audioId ? audio.get(meta.audioId)?.size !== meta.audioBytes : meta.audioBytes !== 0)) {
