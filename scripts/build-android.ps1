@@ -1,7 +1,8 @@
 #Requires -Version 7
 $ErrorActionPreference = 'Stop'
-$localEnv = 'D:\code\tools\android-env.ps1'
-if (Test-Path -LiteralPath $localEnv) { . $localEnv }
+if ($env:VOCALSCOPE_ANDROID_ENV -and (Test-Path -LiteralPath $env:VOCALSCOPE_ANDROID_ENV)) {
+  . $env:VOCALSCOPE_ANDROID_ENV
+}
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
   npm.cmd test
@@ -17,8 +18,8 @@ try {
   .\node_modules\.bin\cap.cmd sync android
   if ($LASTEXITCODE) { throw 'Android sync failed' }
   Set-Location android
-  if (Test-Path 'D:\code\tools\gradle-8.11.1\bin\gradle.bat') {
-    & 'D:\code\tools\gradle-8.11.1\bin\gradle.bat' assembleDebug --console=plain --max-workers=5
+  if ($env:VOCALSCOPE_GRADLE_BIN -and (Test-Path -LiteralPath $env:VOCALSCOPE_GRADLE_BIN)) {
+    & $env:VOCALSCOPE_GRADLE_BIN assembleDebug --console=plain --max-workers=5
   } else {
     .\gradlew.bat assembleDebug
   }
