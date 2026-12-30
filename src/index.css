@@ -157,7 +157,13 @@ button.text-slate-950.rounded-full { border-radius:99px }
 .backing-actions,.backing-running { margin:4px 0 10px }
 .backing button:disabled,.mix-controls button:disabled { opacity:.53; cursor:default }
 .backing .backing-alert { color:#844008; padding-bottom:12px }
-.backing-levels,.mix-levels { display:grid; gap:20px; grid-template-columns:2fr 1fr; font-variant-numeric:tabular-nums }
+.backing-levels { display:grid; gap:20px; grid-template-columns:2fr 1fr; font-variant-numeric:tabular-nums }
+.mix-levels { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:4px 18px }
+.mix-channel { display:flex; align-items:center; gap:8px; font-variant-numeric:tabular-nums }
+.mix-channel button { width:44px; flex-shrink:0 }
+.mix-channel label { flex:1 }
+.mix-channel label span { min-width:4ch; text-align:right }
+.mix-controls :focus-visible { outline:2px solid #0061cd; outline-offset:2px }
 .backing-levels label,.mix-levels label { min-width:0; gap:12px }
 .app-main :is(.backing,.mix-controls) input[type=range] {
   flex:1; min-width:0; height:44px; background:linear-gradient(#dfe2ea,#dfe2ea) center/100% 5px no-repeat;
@@ -165,6 +171,7 @@ button.text-slate-950.rounded-full { border-radius:99px }
 @media(max-width:650px) {
   .backing,.mix-controls { padding:0 12px; margin-bottom:10px }
   .backing-levels,.mix-levels { grid-template-columns:minmax(0,1fr); gap:0 }
+  .mix-controls .mix-modes button { padding-inline:2px; font-size:12px }
   .backing-toggle { gap:7px!important }
   .backing-actions { gap:5px }
   .backing-actions button { font-size:12px; padding:0 3px }

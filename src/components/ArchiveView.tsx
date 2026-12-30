@@ -43,7 +43,8 @@ import { initialLoop, loopPosition, playableRange } from '../audio/loopRange';
 
 import { StoragePanel, type StoragePanelProps } from './StoragePanel';
 
-import { MixControls } from './MixControls';
+import { MixControls, type MixMode } from './MixControls';
+import type { MixTransport } from '../audio/mixPlayback';
 import type { BackingSession } from '../audio/backingSession';
 
 interface ArchiveViewProps extends StoragePanelProps {
@@ -109,7 +110,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     [reference, guidePoints]);
   const referenceAudio = useRef<HTMLAudioElement>(null);
   const [playheadSec, setPlayheadSec] = useState(0);
-  const [mixed,setMixed] = useState(false);
+  const [mixMode,setMixMode] = useState<MixMode>('solo');
+  const mix = useRef<MixTransport | null>(null);
+  const showReference = useRef<(() => void) | null>(null);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [loopRange, setLoopRange] = useState<[number, number] | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
@@ -146,7 +149,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
   // 切换打开录音时重置微调预览与音频 URL，并自动贴合音域
   useEffect(() => {
     window.scrollTo(0, 0);
-    setMixed(false);
+    setMixMode('solo');
     setUseCurrentProfile(false);
     setEnhance(activeRec?.analysis?.enhanced ?? false);
     const savedProfile = activeRec?.analysis?.profile ?? profile;
@@ -177,13 +180,11 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     return () => { voice?.pause(); };
   }, [audioUrl]);
 
-  const changeMix = useCallback((next:boolean) => {
-    setMixed(next);
-    if (next) {
-      referenceAudio.current?.pause();
+  const changeMix = useCallback((next:MixMode) => {
+    setMixMode(next);
+    if (next !== 'solo') {
+      if (!mix.current) referenceAudio.current?.pause();
       setPlaying(current=>current==='reference' ? null : current);
-      setPlaybackRate(1);
-      if (audioRef.current) audioRef.current.playbackRate=1;
     }
   }, []);
 
@@ -374,6 +375,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
 
   const handleReanalyzeWithLatestEngine = async () => {
     if (!activeRec?.audioBlob) return;
+    const anchor = backing.anchor(activeRec.id);
     const request = generation.current;
     setReanalyzing(true);
     setAnalyzeProgress(0);
@@ -402,6 +404,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         frames: res.frames,
       };
       const saved = await createRecording(updated);
+      if (anchor && saved.audioId && saved.audioId === activeRec.audioId && backing.anchor(activeRec.id) === anchor) {
+        backing.link(saved.id,anchor);
+      }
       await onRefresh();
       if (request === generation.current) await openRecording(saved.id);
     } catch (err) {
@@ -449,6 +454,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
 
   const stopPlayback = useCallback(() => {
     audioRef.current?.pause();
+    mix.current?.stop();
     referenceAudio.current?.pause();
     setPlaying(null);
   }, []);
@@ -456,7 +462,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     stopReview.current = () => {
       stopPlayback();
       backing.player.pause();
-      setMixed(false);
+      setMixMode('solo');
     };
     return () => { stopReview.current = null; };
   }, [stopReview, stopPlayback, backing]);
@@ -466,7 +472,11 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     const el = isRef ? referenceAudio.current : audioRef.current;
     if (!el || !activeRec || inputBusy) return;
     stopPlayback();
-    if (isRef) setMixed(false);
+    if (isRef) {
+      // 先解除联动再复用参考播放器，防止延迟清理打断单听。
+      mix.current?.dispose();
+      setMixMode('solo');
+    }
     if (playing === source) return;
     const offset = isRef ? reference?.offsetSec ?? 0 : 0;
     const range = playableRange(activeRec.durationSec,loopRange,
@@ -481,10 +491,12 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     setPlayheadSec(start);
     setPlaying(source);
     void el.play().catch(error => {
+      if (!isRef) mix.current?.stop();
       if (error instanceof DOMException && error.name === 'AbortError' && el.paused) return;
       setPlaying(null);
       onError('无法播放音频。' + String(error));
     });
+    if (!isRef) mix.current?.play();
   };
 
   const seekTo = useCallback((sec: number) => {
@@ -678,8 +690,12 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
               takeFrames={activeRec.frames} takeAudioId={activeRec.audioId}
               recordings={recordings} profile={previewProfile} tuning={activeRec.analysis?.a4Hz ?? settings.a4Hz}
               threshold={activeRec.analysis?.confidenceThreshold ?? settings.confidenceThreshold}
-              reference={reference} onChange={next => {
-                if (next?.audio !== reference?.audio || next?.offsetSec !== reference?.offsetSec || next?.warp !== reference?.warp) {
+              reference={reference} showOptions={showReference} onChange={next => {
+                if (next?.audio !== reference?.audio) {
+                  setMixMode(mode=>mode==='trio' ? 'backing' : mode);
+                }
+                if (next?.audio !== reference?.audio || (!mix.current &&
+                    (next?.offsetSec !== reference?.offsetSec || next?.warp !== reference?.warp))) {
                   referenceAudio.current?.pause();
                   setPlaying(current => current === 'reference' ? null : current);
                 }
@@ -742,10 +758,12 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 />
               )}
               {reference?.audio && (
-                <audio ref={referenceAudio} preload="none" className="hidden" aria-label="参考原声"/>
+                <audio ref={referenceAudio} preload={mixMode==='trio' ? 'metadata' : 'none'} className="hidden" aria-label="参考原声"/>
               )}
               {audioUrl && <MixControls key={activeRec.id} id={activeRec.id} session={backing} take={audioRef}
-                blocked={inputBusy} mixed={mixed} onMix={changeMix} onError={onError}/>}
+                takeAudioId={activeRec.audioId} reference={reference} referenceAudio={referenceAudio} transport={mix}
+                onChooseReference={()=>showReference.current?.()} blocked={inputBusy}
+                mode={mixMode} onMix={changeMix} onError={onError}/>}
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
@@ -787,13 +805,13 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
 
                 <div className="flex shrink-0 items-center gap-2">
                   <select
-                    disabled={mixed} aria-label="播放倍速"
+                    aria-label="播放倍速"
                     value={playbackRate}
                     onChange={(e) => {
                       const r = Number(e.target.value);
                       setPlaybackRate(r);
                       if (audioRef.current) audioRef.current.playbackRate = r;
-                      if (referenceAudio.current) referenceAudio.current.playbackRate = r;
+                      if (referenceAudio.current && mixMode !== 'trio') referenceAudio.current.playbackRate = r;
                     }}
                     className="cursor-pointer rounded-xl border border-[#e2e4ec] bg-[#f5f6f9] pl-2.5 py-1.5 font-mono text-xs text-foreground outline-none"
                   >

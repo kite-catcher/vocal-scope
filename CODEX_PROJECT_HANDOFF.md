@@ -1,17 +1,19 @@
 # 声鸢 VocalKite 开发交接
 
-2026-12-30 · 1.6.0-alpha.8 预览版 · R3 离线研究已冻结
+2026-12-30 · 1.6.0-alpha.9 开发版 · R3 离线研究已冻结
 
 ## 1. 进度与下一步
 
-**开发使用 `feature/v1.6-product`。** 当前版本为 `1.6.0-alpha.8`（Android `1060008`）。在 alpha.7 `9f4a74e` 基础上完成以下功能，并修复音轨静音会遮蔽系统音频中断的情况。最新验证和待复测范围见 [alpha.8 测试报告](VocalKite-v1.6.0-alpha.8-测试报告.md)。[阶段交接](docs/alpha8-handoff.md) 和 [iPhone PWA 验收计划](docs/superpowers/plans/2026-12-29-alpha8-apple-pwa.md) 保留升版前的记录。
+**开发使用 `feature/v1.6-product`。** 当前开发版为 `1.6.0-alpha.9`（Android `1060009`），基于 alpha.8 的 `bf70b41` 加入三轨复盘。实现和真机待复测项见 [alpha.9 测试记录](VocalKite-v1.6.0-alpha.9-测试报告.md)。
+
+以下保留 alpha.8 的改动。详见 [alpha.8 测试报告](VocalKite-v1.6.0-alpha.8-测试报告.md)、[阶段交接](docs/alpha8-handoff.md) 和 [iPhone PWA 验收计划](docs/superpowers/plans/2026-12-29-alpha8-apple-pwa.md)。
 
 - **跨页校准（`5aca36d`）**：`profileStore.ts` 在 `vocalscope-profile-lock` 的 `writer` 表记录 SHA-256 摘要校验，`App.tsx` 按声部与控件保留失败草稿，修复双页并发覆盖、连续拖动重绘误判冲突及事务失败重试。原键名与备份格式不变。
 - **WebKit 备份恢复 P0（`6c37d1b`）**：`recordingBackup.ts` 按 4 MiB 块用独立字节重建每条 `frames`/`audio` Blob 并在消费后逐块释放 `detached` 缓冲，解决 WebKit 重开读回整份备份载荷问题，拒绝 0 字节空原声块并补齐多原声、共享原声、跨 4 MiB、截断、同 ID 不同音频与写入中止单测。
 - **iPhone PWA P1（`16be43a`）**：`recordingStore.ts` 区分导出结果 `saved`/`requested`/`canceled`，Web 端提示「已请求下载……请到「文件」确认保存」并明示浏览器与主屏幕入口数据独立；`audioEngine.ts` 细分不安全页面/接口不可用/拒权/设备占用提示；`captureStatus.ts` 与 `App.tsx` 补齐 `suspended`/`interrupted` 与切后台/锁屏停录保存保护（返回不悄悄续录）；补齐横屏左右安全区、大字体、浅色提示高对比度及离线未缓存/更新阻塞提示。
 - **手机端音高曲线可视范围优化（`c8b6434`）**：`pianoKeys.ts` 调整小屏默认半音密度（14.5 → 11.2 px）默认一眼覆盖约 2.3–3+ 个八度；`PitchRollCanvas.tsx` 新增工具栏一键「大画布 / 还原」展开切换（`data-expanded`）、放宽小屏「音高-」上限至至少 36 半音并支持双指纵向捏合缩放音高；`glass.css` / `index.css` / `MonitorView.tsx` / `ArchiveView.tsx` 收回手机首屏非画布留白并移除专业模式折叠态 `calc(100dvh - 651px)` 挤压（实测 `390×844` 简洁 344 px、大画布 619 px、专业 473 px；`412×915` 简洁 415 px、大画布 690 px、专业 512 px，零底栏遮挡）。
 
-用户反馈此前 iPhone 和 vivo X100 Pro 试用正常。新版本优先复核静音与来电叠加、原机覆盖安装、跨入口备份恢复和耳机断连。实际操作流程与版本号未逐项记录，勿将桌面模拟用例视为真机结果。后续按反馈评估多标签更新等待、重解析继承混合试听、三轨联调和分句复练。保留原声和旧档，不启动 R4 或增加声区阈值。
+用户反馈此前 iPhone 和 vivo X100 Pro 试用正常。alpha.9 尚未在这两台真机上复测。优先验证三轨同时出声、循环跟速、耳机断连和旧档升级。后续按反馈评估多标签更新等待和分句复练。保留原声和旧档，不启动 R4 或增加声区阈值。
 
 - `BackingPlayer` 用独立的 HTMLAudioElement 播放本机对象 URL。`BackingSession` 管理三拍倒数、采样确认、取消与保存，并用录音 ID 在内存关联起录锚点。更换或移除伴奏即清除关联。不要把伴奏传入实时分析、markGuide 或音频存储。
 - `App.tsx` 统一处理切页、中断和录音入口。新启麦克风可以取消，取消后释放迟到的音轨。复盘混合由 `MixControls` 和 `followTake` 以人声为主时钟，正偏移延后伴奏。切换设备或启动录制先停两条试听轨，再恢复独听音量。复盘独听、混合与参考试听都需测试。
@@ -104,10 +106,11 @@ Get-FileHash "$target/summary.csv"
 每阶段先与用户确认范围，验收后再进入下一阶段。沿用现有四页面和浅色样式。
 
 1. **智能弱音补检（已接入）**。复盘「增强弱声」在旧门限基础上调用 `src/audio/weakRecovery.ts`。仅 SwiftF0 离线补检，保留已有音高和原始电平。可选 `analysis.recoveredFrames` 为相对原增强增加的帧数。用 `scripts/smoke-review.cjs` 验证复盘和原声完整性。
-2. **参考旋律对照（已接入）**。用 `ReferencePanel` 选择清唱或其他存档，`melodyWorker.ts` 在本机调用 `melodyComparison.ts`。先对稳定有声帧估计起点、整体速度和 ±12 半音调差，再用受限的动态时间规整处理局部速度变化。保留绝对八度。只有一处长音吻合、旋律或调差不稳定时不自动移调和评分。`referenceMelody.ts` 的双向时间映射供导轨、试听定位、光标和评分共用。`ArchiveView` 保持原声互斥试听，`PitchRollCanvas` 只画可见区。设置和结果不写回存档。
+2. **参考旋律对照（已接入）**。用 `ReferencePanel` 选择清唱或其他存档，`melodyWorker.ts` 在本机调用 `melodyComparison.ts`。先对稳定有声帧估计起点、整体速度和 ±12 半音调差，再用受限的动态时间规整处理局部速度变化。保留绝对八度。只有一处长音吻合、旋律或调差不稳定时不自动移调和评分。`referenceMelody.ts` 的双向时间映射供导轨、试听定位、光标和评分共用。单听参考时退出联动，`PitchRollCanvas` 只画可见区。设置和结果不写回存档。
    - 原调与当前调分别按 ±50 音分统计命中，分母均为全部有效参考帧。实唱低置信、缺唱或超出录音范围不计命中。有效重叠少于 50 帧或不足 45% 时不评分。偏差为可比帧的有符号中位数。匹配度只作提示。
    - 录音另存后，参考面板与卷帘必须使用不同的 React key，防止旧面板残留。窄屏自动匹配后收起调节区，保留评分与试听。
-3. **后续练唱体验（待确认）**。耳机伴奏、三轨时间与调性、分句复测分阶段评估。硬件适配以真机反馈为依据。端侧声区模型待用户另行授权，按歌手隔离数据并核实语料许可。
+3. **三轨复盘（alpha.9）**。`mixPlayback.ts` 以人声为主时钟，伴奏按录音锚点定位，参考按导轨反向映射跟速。`MixControls` 管理各轨音量与静音，旧录音可临时添加伴奏。重解析另存只在原声 ID 和会话锚点都未变时继承跟唱关联。构建后运行 `node scripts/smoke-trio.cjs`，脚本使用 Playwright 和本机临时端口。录制后联动和中断处理另见 `scripts/smoke-backing.cjs`。
+4. **后续练唱体验（待确认）**。独立变速变调和分句复测分阶段评估。硬件适配以真机反馈为依据。端侧声区模型待用户另行授权，按歌手隔离数据并核实语料许可。
 
 ## 5. 工程验证
 

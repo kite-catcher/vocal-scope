@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from 'react';
 import { ChevronDown, ChevronUp, Pause, Play, Upload, X } from 'lucide-react';
 import { vocalAudioEngine } from '../audio/audioEngine';
 import { makeMelody, mapTime, overlap, sameSource, type MelodyPoint, type ReferenceMelody } from '../audio/referenceMelody';
@@ -21,6 +21,7 @@ interface Props {
   playbackBlocked: boolean;
   playing: boolean;
   onPlay: () => void;
+  showOptions: RefObject<(() => void) | null>;
 }
 
 const control = 'inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-1 rounded-xl px-2.5 text-xs font-medium text-[#0058c4] hover:bg-[#e7f1ff] disabled:cursor-default disabled:text-muted disabled:opacity-60';
@@ -34,7 +35,7 @@ function describeShift(n:number) {
 }
 
 export function ReferencePanel({
-  takeId, takeAudioId, takeFrames, duration, recordings, profile, tuning, threshold, reference, onChange, playbackBlocked, playing, onPlay,
+  takeId, takeAudioId, takeFrames, duration, recordings, profile, tuning, threshold, reference, onChange, playbackBlocked, playing, onPlay, showOptions,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
@@ -47,6 +48,12 @@ export function ReferencePanel({
     ? evaluatePitch(comparison.take, reference.points, reference) : null, [comparison,reference]);
   const fileRef = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  useImperativeHandle(showOptions,()=>()=>{
+    setOpen(true);
+    toggle.current?.focus({preventScroll:true});
+    panel.current?.scrollIntoView({block:'start'});
+  },[]);
   const generation = useRef(0);
   useEffect(() => () => {
     generation.current++;
@@ -143,7 +150,7 @@ export function ReferencePanel({
   return (
     <section ref={panel} aria-label="参考旋律对照" className="min-w-0 rounded-2xl border border-border bg-card px-3">
       <div className="flex min-w-0 items-center gap-1">
-        <button type="button" aria-expanded={open} aria-controls="reference-options"
+        <button ref={toggle} type="button" aria-expanded={open} aria-controls="reference-options"
           className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-xs font-semibold"
           onClick={() => setOpen(!open)}>
           {open ? <ChevronUp className="h-4 w-4 shrink-0"/> : <ChevronDown className="h-4 w-4 shrink-0"/>}

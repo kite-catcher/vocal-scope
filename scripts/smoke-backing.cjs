@@ -250,25 +250,34 @@ function tone(sec,hz) {
     await btn('归零').click();
     await btn('人声独听').click();
     assert.ok(await page.evaluate(()=>window.backing.paused));
-    await btn('混合试听').click();
-    await page.getByLabel('播放进度').press('Home');
-    if(await btn('播放录音').count())await btn('播放录音').click();
-    await page.waitForFunction(()=>!window.backing.paused && window.backing.currentTime>.15);
-    await page.getByLabel('复盘人声音量').press('Home');
-    await page.evaluate(()=>navigator.mediaDevices.dispatchEvent(new Event('devicechange')));
-    assert.ok(await page.evaluate(()=>window.backing.paused && document.querySelector('audio').paused),
-      'route changes must pause both tracks before restoring the voice volume');
-    await btn('我已重新确认耳机连接').click();
-    assert.ok(await btn('混合试听').isEnabled());
-    await btn('混合试听').click();
+    if(await btn('暂停播放').count()) await btn('暂停播放').click();
+    await btn('选择参考旋律').click();
+    await page.getByLabel('导入参考清唱').setInputFiles({
+      name:'guide.wav',mimeType:'audio/wav',buffer:tone(4,330)
+    });
+    await btn('三轨联动').click();
+    const allPaused=()=>page.evaluate(()=>window.backing.paused &&
+      document.querySelectorAll('audio').length===2 && [...document.querySelectorAll('audio')].every(el=>el.paused));
+    const linked=()=>page.waitForFunction(()=>!window.backing.paused && document.querySelector('audio').currentTime>.15 &&
+      document.querySelector('audio[aria-label="参考原声"]').currentTime>.1 &&
+      !document.querySelector('audio[aria-label="参考原声"]').paused);
     await page.getByLabel('播放进度').press('Home');
     await btn('播放录音').click();
-    await page.waitForFunction(()=>!window.backing.paused && window.backing.currentTime>.1);
+    await linked();
+    await page.getByLabel('复盘人声音量').press('Home');
+    await page.evaluate(()=>navigator.mediaDevices.dispatchEvent(new Event('devicechange')));
+    assert.ok(await allPaused(),'route changes must silence all tracks before restoring the voice volume');
+    await btn('我已重新确认耳机连接').click();
+    assert.ok(await btn('混合试听').isEnabled());
+    await btn('三轨联动').click();
+    await page.getByLabel('播放进度').press('Home');
+    await btn('播放录音').click();
+    await linked();
     await page.evaluate(()=>document.activeElement.blur());
     await page.keyboard.press('r');
     await btn('停止并保存录音').waitFor();
-    assert.ok(await page.evaluate(()=>window.backing.paused && document.querySelector('audio').paused),
-      'both review tracks must stop before recording');
+    assert.ok(await allPaused(),'all three review tracks must stop before recording');
+    console.log('PASS: recorded anchor, linked reference and device/recording interruptions');
     assert.ok(await btn('播放录音').isDisabled() && await btn('混合试听').isDisabled());
     await btn('停止并保存录音').getByText('00:01').waitFor();
     await btn('停止并保存录音').click();

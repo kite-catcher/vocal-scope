@@ -213,7 +213,11 @@ html, body, #root { background: #e6f2ff }
   border-radius: 999px; background: #dbeaff; color: #004fbc;
 }
 .backing .backing-alert { color: #873506; font-weight: 550 }
-.backing-body, .mix-controls { padding-inline: 3px }
+.backing-body { padding-inline: 3px }
+.mix-controls { padding-inline: 14px }
+.mix-controls .mix-channel button { flex-basis:44px }
+.mix-controls .mix-channel label { display:grid; grid-template-columns:4em minmax(0,1fr) 4ch; gap:8px }
+.mix-controls .mix-channel input[type=range] { width:100% }
 .backing-file button, .backing-phones button { font-weight: 600 }
 .app-main :is(.backing,.mix-controls) input[type=range] {
   background: linear-gradient(#b8cdea,#b8cdea) center/100% 5px no-repeat;
@@ -437,7 +441,8 @@ html, body, #root { background: #e6f2ff }
   .app-brand strong { font-size: 16.5px }
   .engine { font-size: 10.5px }
   .engine::before { width: 6px; height: 6px; margin-right: 5px }
-  .backing-body, .mix-controls { padding-inline: 0 }
+  .backing-body { padding-inline: 0 }
+  .mix-controls { padding-inline: 9px }
   .practice-heading ol { padding: 4px }
 }
 @media(max-width:540px) {
