@@ -6,7 +6,7 @@
 
 ## 基线和交付范围
 
-- GitHub 产品分支为 `feature/v1.6-product`，核对时最新提交为 [433f375](https://github.com/kite-catcher/vocal-scope/commit/433f3759a698774f0a8aa0dd478d13043f95f85e)，版本为 1.6.0-alpha.6。默认分支仍保留较早代码。
+- GitHub 产品分支为 `feature/v1.6-product`，核对时最新提交为 [433f375](https://github.com/kite-catcher/vocalkite/commit/433f3759a698774f0a8aa0dd478d13043f95f85e)，版本为 1.6.0-alpha.6。当时默认分支仍保留较早代码。
 - 本机从 181 个已核对的源文件建立独立开发副本。接续时请使用正式仓库的 `feature/v1.6-product` 分支。保留原开发机的未提交修改和签名配置。
 - 开发使用 Node.js 24.24.0 和锁定依赖。浏览器为 Edge 159.0.4402.78，测试采用独立浏览器数据、合成音频与模拟设备。未读取个人录音。PC 包的本机服务另用 Node.js 20.11.1 验证。
 - PC 包包含生产构建与本机启动器。源码包中的 `evidence/` 保存本轮日志，`checks/` 等目录保留交接时的回归检查。源码本身不含运行缓存、录音、签名、证书或依赖安装目录。

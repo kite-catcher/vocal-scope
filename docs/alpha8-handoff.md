@@ -11,7 +11,7 @@
 在新电脑拉取代码并开始接续前，请先确认：
 
 ```bash
-git clone -b feature/v1.6-product "$REPO_URL" vocalkite
+git clone https://github.com/kite-catcher/vocalkite.git
 cd vocalkite
 git config user.name "kite-catcher"
 git config user.email "83002910+kite-catcher@users.noreply.github.com"
@@ -23,7 +23,7 @@ npm ci
 2. 本文 `docs/alpha8-handoff.md`（`alpha.7` 之后的完整变更、踩坑记录与下一步待办）
 3. [docs/superpowers/plans/2026-12-29-alpha8-apple-pwa.md](superpowers/plans/2026-12-29-alpha8-apple-pwa.md)（iPhone PWA 验收矩阵）
 
-上面命令中的 `REPO_URL` 使用 GitHub 仓库 Code 菜单中当前的克隆地址。接手后检查 `git status` 和最新测试报告。有未提交修改时先保护现场。
+仓库已更名为 `kite-catcher/vocalkite`，默认分支为 `feature/v1.6-product`。已有副本先执行 `git status -sb` 和 `git remote -v`。确认 origin 指向原项目后，可用 `git remote set-url origin https://github.com/kite-catcher/vocalkite.git` 更新 HTTPS 地址。旧研究分支保留独立历史，切换前先保护未提交的工作。
 
 ---
 
