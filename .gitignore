@@ -7,6 +7,15 @@ android/
 releases/
 *.jks
 *.keystore
+*.jks.*
+*.keystore.*
+*.aab
+*.apks
+*.idsig
+/.wrangler/
+**/新电脑一键初始化.ps1
+**/新电脑接续指南与AI提示词.md
+**/跨电脑迁移包/
 *.wav
 .env
 .env.*

@@ -1,7 +1,7 @@
 {
   "name": "vocal-scope",
   "private": true,
-  "version": "1.6.0-alpha.7",
+  "version": "1.6.0-alpha.8",
   "type": "module",
   "description": "声鸢 VocalKite — 跨平台高精度人声音高、真假声/混声/气声与音域检测软件",
   "scripts": {

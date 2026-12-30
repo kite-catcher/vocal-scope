@@ -26,6 +26,19 @@ it('只展示已报告的输入信息，静音可恢复，区分 suspended/inter
   expect(collect).toHaveBeenCalledTimes(6);
 });
 
+it.each(['suspended', 'interrupted'])('音轨静音期间系统进入 %s，先恢复会话再解除静音也不能漏报中断', state=>{
+  const track = Object.assign(new EventTarget(), {readyState:'live', muted:false});
+  const ctx = Object.assign(new EventTarget(), {state:'running', sampleRate:48000});
+  const states: string[] = [];
+  const stop = watchCapture(track, ctx, status=>states.push(status.state));
+  track.muted=true; track.dispatchEvent(new Event('mute'));
+  ctx.state=state; ctx.dispatchEvent(new Event('statechange'));
+  ctx.state='running'; ctx.dispatchEvent(new Event('statechange'));
+  track.muted=false; track.dispatchEvent(new Event('unmute'));
+  stop();
+  expect(states).toEqual(['live','muted','interrupted','muted','live']);
+});
+
 it('区分不安全页面、接口不可用、拒权、设备占用及拒绝后重新授权', async()=>{
   const engine = new VocalAudioEngine();
   try {

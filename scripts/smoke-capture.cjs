@@ -125,6 +125,23 @@ const assert = require('node:assert/strict');
     await button('开始检测').waitFor();
     assert.equal(await page.evaluate(()=>window.tokens),0);
 
+    // 静音和会话暂停重叠时，即使设备未发出 unmute 也应保存，不能等待前台恢复。
+    await button('录制当前练唱').click();
+    await button('停止并保存录音').getByText('00:01').waitFor();
+    await page.evaluate(()=>{
+      Object.defineProperty(window.testTrack,'muted',{value:true,configurable:true});
+      window.testTrack.dispatchEvent(new Event('mute'));
+    });
+    await page.getByText(/麦克风输入暂停/).waitFor();
+    await page.evaluate(()=>{
+      Object.defineProperty(window.testAudioCtx,'state',{value:'suspended',configurable:true});
+      window.testAudioCtx.dispatchEvent(new Event('statechange'));
+    });
+    await page.getByText(/音频会话已被系统中断/).waitFor();
+    await page.getByText(/已保存：练唱录音/).waitFor();
+    await button('开始检测').waitFor();
+    assert.equal(await page.evaluate(()=>window.tokens),0);
+
     // 模拟清唱录制时切入后台/锁屏（visibilitychange hidden）：自动停录并保存，返回后仍可正常再录。
     await button('录制当前练唱').click();
     await button('停止并保存录音').getByText('00:01').waitFor();

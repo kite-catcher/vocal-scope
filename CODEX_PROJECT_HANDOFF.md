@@ -1,17 +1,17 @@
 # 声鸢 VocalKite 开发交接
 
-2026-12-29 · R3 离线研究已冻结 · v1.6.0-alpha.8 开发中（基线 alpha.7 `9f4a74e`）
+2026-12-30 · 1.6.0-alpha.8 预览版 · R3 离线研究已冻结
 
 ## 1. 进度与下一步
 
-**继续开发请使用 `feature/v1.6-product`。** 当前已在 [alpha.7 基线 9f4a74e](https://github.com/kite-catcher/vocal-scope/commit/9f4a74e92d1d17cf9833d23922dc99d1552724c4) 之上完成 `alpha.8` 阶段开发与清理（尚未升级版本号或发版）：跨页校准并发修复（`5aca36d`）、P0 WebKit 备份恢复修复（`6c37d1b`）、P1 iPhone PWA 补齐（`16be43a`）、手机端音高画布高度及可视音域优化（`c8b6434`）与仓库卫生清理（`46cf37e`）。完整跨机接续指引、踩坑备忘与真机反馈表详见 [alpha.8 阶段交接文档](docs/alpha8-handoff.md)、[iPhone PWA 开发与验收计划](docs/superpowers/plans/2026-12-29-alpha8-apple-pwa.md) 和 [alpha.7 测试报告](VocalKite-v1.6.0-alpha.7-测试报告.md)。旧的默认分支属于另一条历史。
+**开发使用 `feature/v1.6-product`。** 当前版本为 `1.6.0-alpha.8`（Android `1060008`）。在 alpha.7 `9f4a74e` 基础上完成以下功能，并修复音轨静音会遮蔽系统音频中断的情况。最新验证和待复测范围见 [alpha.8 测试报告](VocalKite-v1.6.0-alpha.8-测试报告.md)。[阶段交接](docs/alpha8-handoff.md) 和 [iPhone PWA 验收计划](docs/superpowers/plans/2026-12-29-alpha8-apple-pwa.md) 保留升版前的记录。
 
 - **跨页校准（`5aca36d`）**：`profileStore.ts` 在 `vocalscope-profile-lock` 的 `writer` 表记录 SHA-256 摘要校验，`App.tsx` 按声部与控件保留失败草稿，修复双页并发覆盖、连续拖动重绘误判冲突及事务失败重试。原键名与备份格式不变。
 - **WebKit 备份恢复 P0（`6c37d1b`）**：`recordingBackup.ts` 按 4 MiB 块用独立字节重建每条 `frames`/`audio` Blob 并在消费后逐块释放 `detached` 缓冲，解决 WebKit 重开读回整份备份载荷问题，拒绝 0 字节空原声块并补齐多原声、共享原声、跨 4 MiB、截断、同 ID 不同音频与写入中止单测。
 - **iPhone PWA P1（`16be43a`）**：`recordingStore.ts` 区分导出结果 `saved`/`requested`/`canceled`，Web 端提示「已请求下载……请到「文件」确认保存」并明示浏览器与主屏幕入口数据独立；`audioEngine.ts` 细分不安全页面/接口不可用/拒权/设备占用提示；`captureStatus.ts` 与 `App.tsx` 补齐 `suspended`/`interrupted` 与切后台/锁屏停录保存保护（返回不悄悄续录）；补齐横屏左右安全区、大字体、浅色提示高对比度及离线未缓存/更新阻塞提示。
 - **手机端音高曲线可视范围优化（`c8b6434`）**：`pianoKeys.ts` 调整小屏默认半音密度（14.5 → 11.2 px）默认一眼覆盖约 2.3–3+ 个八度；`PitchRollCanvas.tsx` 新增工具栏一键「大画布 / 还原」展开切换（`data-expanded`）、放宽小屏「音高-」上限至至少 36 半音并支持双指纵向捏合缩放音高；`glass.css` / `index.css` / `MonitorView.tsx` / `ArchiveView.tsx` 收回手机首屏非画布留白并移除专业模式折叠态 `calc(100dvh - 651px)` 挤压（实测 `390×844` 简洁 344 px、大画布 619 px、专业 473 px；`412×915` 简洁 415 px、大画布 690 px、专业 512 px，零底栏遮挡）。
 
-下一步待真机验证：1）部署仅含 `dist/` 的独立 HTTPS 测试源，在真实 iPhone 完成 Safari 与主屏幕双入口实测（录音、锁屏/通话/断耳机中断、文件落盘、跨入口恢复重开、安全区与 VoiceOver）；2）在 Android 真机核对同签名覆盖升级与有线/USB/蓝牙耳机路由及延迟；3）真机反馈闭环后再评估重解析继承混合试听入口、升级版本号并正式收口 `alpha.8`。未实施三轨联调、外放消除、分句重唱或进步排名。不启动 R4，不追查 R3 的 20 次改判，不增加手写声区阈值。个人核听和同音真假声录制均不作为开发前置条件。
+用户反馈此前 iPhone 和 vivo X100 Pro 试用正常。新版本优先复核静音与来电叠加、原机覆盖安装、跨入口备份恢复和耳机断连。实际操作流程与版本号未逐项记录，勿将桌面模拟用例视为真机结果。后续按反馈评估多标签更新等待、重解析继承混合试听、三轨联调和分句复练。保留原声和旧档，不启动 R4 或增加声区阈值。
 
 - `BackingPlayer` 用独立的 HTMLAudioElement 播放本机对象 URL。`BackingSession` 管理三拍倒数、采样确认、取消与保存，并用录音 ID 在内存关联起录锚点。更换或移除伴奏即清除关联。不要把伴奏传入实时分析、markGuide 或音频存储。
 - `App.tsx` 统一处理切页、中断和录音入口。新启麦克风可以取消，取消后释放迟到的音轨。复盘混合由 `MixControls` 和 `followTake` 以人声为主时钟，正偏移延后伴奏。切换设备或启动录制先停两条试听轨，再恢复独听音量。复盘独听、混合与参考试听都需测试。
@@ -147,11 +147,11 @@ alpha.5 通过 33 个 Vitest 文件的 205 项测试、13 项 Python 测试、�
 
 alpha.6 通过 38 个 Vitest 文件的 228 项测试、13 项 Python 测试、交接包 18 项评分与 4 项浏览器严格检查，五组 Edge 冒烟（含新增耳机伴奏与 3 分钟 0 ms 渲染同步测量）及存储压力测试通过。Android 15 独立模拟器验证旧档备份往返、选曲三拍起录保存及混合试听。真机耳机硬件延迟、蓝牙路由与正式签名未验证。伴奏冒烟默认用合成音，可将 `VS_KIT` 指向交接包复测 A1。若 `VS_MEDIA_DIR` 指向含真实编码的 `test.mp3` 和 `test.m4a` 的临时目录，还会验证两种格式的播放。测试只读取合成输入，不使用个人音频。应用支持的格式由当前浏览器或 WebView 决定。
 
-alpha.8 当前阶段（`c8b6434`，版本号仍停在 `1.6.0-alpha.7` 未发版）在最终提交上通过 38 个 Vitest 文件的 263 项测试、生产构建（16 项预缓存与单份 WASM 校验）、`smoke-apple-pwa.cjs`（Edge 159 与 Windows WebKit 27.2 均通过）、`smoke-web.cjs`、`smoke-review.cjs` 及手机 5 种视口画布高度与「大画布」展开实测；并在 `16be43a` 上通过 13 项 Python 测试与 `smoke-capture`（含 `interrupted` 与后台停录保护）、`smoke-backing`、`smoke-profile`、`smoke-storage` 回归。真实 iPhone（Safari 与主屏幕双入口、真实麦克风、锁屏/通话/断耳机中断、系统「文件」落盘、灵动岛安全区与 VoiceOver）及 Android 真机耳机延迟均尚未实测。
+alpha.8 升版前的 `c8b6434` 通过 263 项 Vitest。升版后本地通过 265 项 Vitest、13 项 Python 测试、生产构建和 Android 证书一致性验证，浏览器结果与 Windows WebKit 26.5 的限制详见 [本次报告](VocalKite-v1.6.0-alpha.8-测试报告.md)。产品分支的 push 和 PR 会跑前端、Python 和构建检查。手动触发才会生成使用 CI 临时证书的调试 APK。
 
 ## 6. 发布与隐私
 
-Step 0 核对时仓库为私有，远端默认分支 `feature/v1.6.0-alpha` 保留旧历史。后续开发显式选择 `feature/v1.6-product`。两条历史没有共同祖先，不合并旧历史，不擅自重写历史、强推或更改默认分支。只推送指定分支。按具体文件暂存，检查暂存差异、提交元数据、附件和历史。录音、个人片段统计、曲目、设备身份、路径、逐条标签与特征、备份、日志、密钥和本地接续说明均不入库。Git 忽略规则只防止一部分误操作。
+产品分支 `feature/v1.6-product` 与历史研究分支 `feature/v1.6.0-alpha` 没有共同祖先。保留旧分支，按具体文件暂存、检查差异和提交身份，快进推送。仓库保持私有。录音、个人片段统计、设备身份、路径、逐条标签与特征、备份、日志、签名、个人迁移材料与预览站凭据均不入库。发布网页仅使用审查过的生产构建与第三方许可。
 
 ## 7. 代码位置与改动边界
 

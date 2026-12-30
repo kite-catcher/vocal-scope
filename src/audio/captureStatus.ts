@@ -19,8 +19,9 @@ export function watchCapture(track:Track, context:Context, notify:(value:Capture
     const s = track.getSettings?.() ?? {};
     const latency = 'latency' in s ? s.latency : undefined;
     notify({
+      // 来电可能先静音再暂停音频会话。会话中断必须触发停录保存，不能被静音遮住。
       state: track.readyState==='ended' || context.state==='closed' ? 'ended'
-        : track.muted ? 'muted' : context.state==='running' ? 'live' : 'interrupted',
+        : context.state!=='running' ? 'interrupted' : track.muted ? 'muted' : 'live',
       contextState: context.state,
       rate:s.sampleRate, contextRate:context.sampleRate, channels:s.channelCount,
       echo:s.echoCancellation, noise:s.noiseSuppression, gain:s.autoGainControl,

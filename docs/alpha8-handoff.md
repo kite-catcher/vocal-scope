@@ -1,7 +1,7 @@
 # 声鸢 VocalKite · alpha.8 阶段交接与跨机接续文档
 
 > - **更新时间**：2026-12-29 · **产品开发分支**：`feature/v1.6-product`
-> - **版本状态**：`package.json` 仍为 `1.6.0-alpha.7`（`versionCode=1060007`）；本轮改动已完成自动化回归并生成真机测试包与 PWA 预览部署，尚未升号正式发布 `1.6.0-alpha.8`。
+> **2026-12-30 更新**　已升版至 `1.6.0-alpha.8`（`1060008`），补充静音与系统中断叠加的修复。本文后续按 12 月 29 日的候选版记录保留。最新状态、用户试用反馈和未复测范围见 [alpha.8 测试报告](../VocalKite-v1.6.0-alpha.8-测试报告.md)。
 > - **说明**：本文为跨电脑/多 AI 协作的完整接续文档（已去除单机绝对路径、账号 ID 与个人密钥信息）；仓库入口总览见 [CODEX_PROJECT_HANDOFF.md](../CODEX_PROJECT_HANDOFF.md)，iPhone PWA 详细验收项见 [2026-12-29-alpha8-apple-pwa.md](superpowers/plans/2026-12-29-alpha8-apple-pwa.md)。
 
 ---
@@ -11,8 +11,8 @@
 在新电脑拉取代码并开始接续前，请先确认：
 
 ```bash
-git clone -b feature/v1.6-product https://github.com/kite-catcher/vocal-scope.git
-cd vocal-scope
+git clone -b feature/v1.6-product "$REPO_URL" vocalkite
+cd vocalkite
 git config user.name "kite-catcher"
 git config user.email "83002910+kite-catcher@users.noreply.github.com"
 npm ci
@@ -23,7 +23,7 @@ npm ci
 2. 本文 `docs/alpha8-handoff.md`（`alpha.7` 之后的完整变更、踩坑记录与下一步待办）
 3. [docs/superpowers/plans/2026-12-29-alpha8-apple-pwa.md](superpowers/plans/2026-12-29-alpha8-apple-pwa.md)（iPhone PWA 验收矩阵）
 
-确认 `git status` 干净且 `npm test` 通过后，再按用户提供的真机测试反馈推进缺陷修复或 `1.6.0-alpha.8` 收口。所有改动须先复现并补测试再修改，严守本文第七节红线。
+上面命令中的 `REPO_URL` 使用 GitHub 仓库 Code 菜单中当前的克隆地址。接手后检查 `git status` 和最新测试报告。有未提交修改时先保护现场。
 
 ---
 
@@ -135,7 +135,7 @@ Android 调试包构建（Windows PowerShell 7）：按需设置 `$env:VOCALSCOP
 
 ---
 
-## 六、剩余待办与发版路径
+## 六、升版前的验收清单与可选改进
 
 1. **真机实测与缺陷闭环（最高优先级）**：
    - **iPhone 真机 PWA**：在 Safari 普通页与「添加到主屏幕」双入口完成离线重开、麦克风拒权恢复、两段不同长度清唱、锁屏/切应用/来电/拔耳机中断停录与再录、导出 WAV / `.vsbackup` 落盘到「文件」、跨入口恢复后杀后台重开复盘、灵动岛安全区、VoiceOver 与新版「大画布」/ 纵向捏合缩放验证。凡出现原声丢失、错配、不可播或中断无法再录，优先复现补测再修复。
